@@ -17,10 +17,16 @@
 | --- | --- |
 | model-00004-of-00041.safetensors 至 model-00039-of-00041.safetensors（含两端） | 第 2–37 层。将原版 BF16 路由专家 W_gate_up 和 W_down 改为 64 状态、每两权重 4 位的 QTIP 风格码流。按 256 维旋转，64 个权重共享 FP8 相对尺度，每行 FP16 绝对尺度。无校准。其余张量沿用下述 INT4 来源。 |
 | 第 1、2、3、40、41 片和 audio_latent_stats.safetensors | 原样沿用 [mesmertech/MAGI-2-INT4-ConvRot](https://huggingface.co/mesmertech/MAGI-2-INT4-ConvRot)（同一 MAGI 社区许可）。音频统计不含解码器权重。 |
-| config.json、LICENSE、NOTICE | 沿用原版 MAGI-2。config 描述网络结构，量化标记在分片内。 |
+| config.json、LICENSE | 沿用原版 MAGI-2。config 描述网络结构，量化标记在分片内。 |
 | model.safetensors.index.json、各 .sha256、SHA256SUMS | 重建索引与摘要。SHA256SUMS 覆盖其自身以外的模型快照文件。 |
 
-## 代码 / Code
+## 2bit 推理引擎
+
+- 基于 MAGI-2。使用同一份 QTIP 2bit 权重，默认使用 `fast`，保留 `legacy` 和 `bf16` 两档。`run.py` 增加 `--engine` 及耗时、显存记录，`engine.patch` 修改层分派和步计时精度。原 NOTICE 末尾增加本次来源说明。
+- 改编 Hearmeman24 / HmAI 75fc074 和 mesmerlord 4ce06d8 的实现（MAGI Model Community License v1.0，非商用）。`engine/hm_q2.py` 以按行解码替换原 INT4 专家入口，提供 INT8 重标定与 BF16 两档。`hm_kernels.py` 修改两趟专家计算、旋转、舍入与累加，保留 HmAI 引用的 FlashInfer sm120_d512 布局署名（Apache-2.0）。`hm_dense.py` 接入稠密层及残差投影。
+- `hm_attention.py` 适配外置 SageAttention 2++（SageAttention team，Apache-2.0），检查 sm_89 和数值，未安装、显卡架构不匹配或自检失败时改用原注意力。在正式计算中遇到可恢复异常时，丢弃该步中间结果，从同一音视频潜变量重算整个采样步。用户自行编译。项目没有打包其源码或二进制。见[第三方许可](THIRD_PARTY_LICENSES.md)。
+
+## 原有代码 / Original code
 
 - 引擎基于 [mesmerlord/ComfyUI-MAGI2Wrapper，4ce06d8](https://github.com/mesmerlord/ComfyUI-MAGI2Wrapper/tree/4ce06d8a6962b66ae15bd92aca74572e2e00354a)。上游带 MAGI 社区许可、NOTICE 和[第三方条款](THIRD_PARTY_LICENSES.md)。本包提供补丁及新增模块，使用者另取上游。保留其原始声明和[Apache 2.0 文本](licenses/Apache-2.0.txt)。
 - `engine.patch` 修改上游 `backend/memory.py`（资源检查）、`sampler.py`（会话和计时）、`stream.py`（分片常驻、分组调度）、`weights.py`（低位解码分派）。`engine/` 中新增 direct4090、loader4090、lowbit4090、parity4090、post4090、resident4090、shard4090、timing4090、watch4090 九个模块。只验证文档所列的 2bit 路径。
@@ -28,4 +34,4 @@
 - [LatentFlow](https://github.com/alisson-anjos/LatentFlow/tree/5cd0eff08c81ee15846024ca676bf5bdf2409137)，Copyright (c) 2026 Alisson Anjos，[MIT 原文](licenses/LatentFlow-MIT.txt)。原实验调用其 `grids.py` 和 `convrot.py`。发布版在 `quant/pack.py` 适配旋转及码表生成逻辑，保留 MIT 声明。码表由 1,024 个正态分位数、两次随机排列（种子 1337）及逐列标准化生成。
 - [Cornell-RelaxML/QTIP](https://github.com/Cornell-RelaxML/qtip) 为 GPL-3.0。这里借鉴格形量化思路，没有打包其源码或外部码表文件。未纳入 [alisson-anjos/MAGI-2-ComfyUI](https://github.com/alisson-anjos/MAGI-2-ComfyUI) 代码。上游和第三方各自保留其权利。
 
-**English.** Shards 4–39 replace both routed banks with rotated two-bit trellis codes, per-row FP16 and per-64 FP8 scales. The remaining tensors, shards 1–3 and 40–41, and audio statistics come from mesmertech INT4-ConvRot. The index and checksums were regenerated. The patch changes memory, sampling, streaming and weight handling in the four named files. The nine engine modules and standalone entry points above are additions. LatentFlow-derived code retains its MIT notice. No third-party encoder or VAE weights are included. Preserve all notices, identify modifications, bind recipients to the full license and AUP, and retain equally protective disclaimers and liability limits.
+**English.** Shards 4–39 replace both routed banks with rotated two-bit trellis codes, per-row FP16 and per-64 FP8 scales. The remaining tensors, shards 1–3 and 40–41, and audio statistics come from mesmertech INT4-ConvRot. The index and checksums were regenerated. The patch changes memory, sampling, streaming and weight handling in the four named files. The original nine engine modules and standalone entry points are joined by four modules. The default is now `fast`. Use `--engine legacy` or `--engine bf16` to switch modes. Based on Hearmeman24/HmAI and mesmerlord, hm_q2.py decodes QTIP rows into INT8 or BF16 expert inputs, hm_kernels.py adapts two-pass routing with the FlashInfer kernel layout, hm_dense.py fuses dense and residual projections, and hm_attention.py integrates optional SageAttention. The sampler retries a failed SageAttention step from the original audio and video latents with stock attention. The launcher reports memory errors in Chinese. See NOTICE and THIRD_PARTY_LICENSES.md for attribution. LatentFlow-derived code retains its MIT notice. No third-party encoder or VAE weights are included. Preserve all notices, identify modifications, bind recipients to the full license and AUP, and retain equally protective disclaimers and liability limits.

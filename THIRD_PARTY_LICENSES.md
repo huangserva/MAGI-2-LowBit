@@ -123,3 +123,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Optional QTIP inference path
+
+| Components | Source and changes | Terms |
+| --- | --- | --- |
+| `engine/hm_attention.py`, `hm_dense.py`, `hm_kernels.py`, `hm_q2.py` and integration in `engine.patch` | [Hearmeman24 / HmAI](https://github.com/Hearmeman24/Magi2-ComfyUI-HmAI/tree/75fc074c8113ae0b7e11146753ea7777d1973bcb), adapted routing, projections, attention and QTIP input format | [MAGI Model Community License v1.0](LICENSE), non-commercial |
+| Stream and grouped kernel design | [mesmerlord / ComfyUI-MAGI2Wrapper](https://github.com/mesmerlord/ComfyUI-MAGI2Wrapper/tree/4ce06d8a6962b66ae15bd92aca74572e2e00354a), patched for selectable dispatch | [MAGI Model Community License v1.0](LICENSE), non-commercial |
+| sm120_d512 layout in the modified HmAI kernels | [FlashInfer contributors](https://github.com/flashinfer-ai/flashinfer), attribution retained from HmAI | [Apache License 2.0](licenses/Apache-2.0.txt) |
+| Optional sm_89 extension, external to this distribution | [SageAttention team](https://github.com/thu-ml/SageAttention/tree/eed55afe8c3213a2e32a7d6aec150fd79d6e49f5), Copyright (c) 2024. No SageAttention code or compiled extension is shipped | [Apache License 2.0](licenses/Apache-2.0.txt) |

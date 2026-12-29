@@ -201,3 +201,52 @@
 @@ -1237,0 +1255,2 @@
 +                if os.getenv("MAGI_DETAIL") == "1":
 +                    trace.cpu["wait_batch"].append((t0, trace.clock()))
+--- a/backend/stream.py
++++ b/backend/stream.py
+@@ -10,0 +11,3 @@
++
++# HmAI (Hearmeman24), mesmerlord, FlashInfer. See CHANGES.md for the QTIP adaptation.
++expert_mode = None  # Set once by the single-process runner before inference.
+@@ -167,0 +171,3 @@
++        if expert_mode is not None:
++            from .hm_q2 import experts
++            return experts(expert_mode, moe, options, interrupt, reader, src, out, routing, bias)
+@@ -478,0 +485,4 @@
++        if expert_mode is not None:
++            from . import hm_q2
++            gl = hm_q2.glue()
++            core = hm_q2.attention.attend(m.attention_with_sinks)
+@@ -481,3 +491,9 @@
+-            post, res, x = _branch_inputs(branch, s, ctx.sizes, options.token_chunk)
+-            out = (_attention(layer.attention, x, rope, ctx, options) if is_attn
+-                   else _mlp(layer.mlp, x, ctx, options, interrupt, staging=staging))
++            if expert_mode is not None:
++                branch.parts = hm_q2.dense.split_head(branch.proj)
++                post, res, x = gl.branch_inputs(branch, s, ctx.sizes)
++                out = (gl.attention(layer.attention, x, rope, ctx, options, core=core) if is_attn
++                       else hm_q2.mlp(gl, layer.mlp, x, ctx, options, interrupt, staging))
++            else:
++                post, res, x = _branch_inputs(branch, s, ctx.sizes, options.token_chunk)
++                out = (_attention(layer.attention, x, rope, ctx, options) if is_attn
++                       else _mlp(layer.mlp, x, ctx, options, interrupt, staging=staging))
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -153 +153 @@
+-            log.info("MAGI-2 step %d/%d in %.1f s", i+1, steps, elapsed)
++            log.info("MAGI-2 step %d/%d in %.6f s", i+1, steps, elapsed)
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -128 +128,12 @@
+-            v, u = seq.forward(model, video, times, audio, float(at[i]))
++            from . import stream
++            if stream.expert_mode is None:
++                v, u = seq.forward(model, video, times, audio, float(at[i]))
++            else:
++                from .hm_attention import forward_step
++                completed = done
++
++                def reset_progress():
++                    nonlocal done
++                    done = completed
++
++                v, u = forward_step(seq.forward, reset_progress, model, video, times, audio, float(at[i]))

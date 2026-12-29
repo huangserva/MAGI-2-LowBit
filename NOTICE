@@ -76,3 +76,17 @@ You may add Your own copyright statement to Your modifications and may provide a
 9. Accepting Warranty or Additional Liability. While redistributing the Work or Derivative Works thereof, You may choose to offer, and charge a fee for, acceptance of support, warranty, indemnity, or other liability obligations and/or rights consistent with this License. However, in accepting such obligations, You may act only on Your own behalf and on Your sole responsibility, not on behalf of any other Contributor, and only if You agree to indemnify, defend, and hold each Contributor harmless for any liability incurred by, or claims asserted against, such Contributor by reason of your accepting any such warranty or additional liability.
 
 END OF TERMS AND CONDITIONS
+
+Additional attribution for the modified MAGI-2 QTIP inference engine
+--------------------------------------------------------------------
+Based on MAGI-2. The original notices above remain in effect.
+Hearmeman24 / HmAI, Magi2-ComfyUI-HmAI (75fc074) and mesmerlord,
+ComfyUI-MAGI2Wrapper (4ce06d8), MAGI Model Community License v1.0,
+non-commercial. Modified for QTIP decoding, expert precision selection,
+two-pass routing, dense projections and grouped attention on sm_89.
+FlashInfer contributors, sm120_d512 kernel layout via HmAI, Apache License 2.0.
+Copyright 2025-2026 NVIDIA
+Copyright 2023-2026 FlashInfer community (https://flashinfer.ai/)
+SageAttention team, Copyright (c) 2024, Apache License 2.0, optional external
+dependency, built separately by the user. No SageAttention binary is included.
+See LICENSE, THIRD_PARTY_LICENSES.md, licenses/Apache-2.0.txt and CHANGES.md.

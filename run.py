@@ -18,6 +18,10 @@ from safetensors.torch import load_file
 from backend import ear_vae, loader4090, lowbit4090, media, sampler, text, turbo_vaed, weights
 from backend.watch4090 import lock_libraries, process_usage
 from mux import movie
+from backend import stream
+
+DEFAULT_ENGINE = "fast"
+ENGINES = {"legacy": None, "fast": "int8", "bf16": "bf16"}
 
 
 def jobs(path):
@@ -69,20 +73,26 @@ def available():
 def monitor():
     while True:
         if available() < 5.2:
-            print("low host memory, stopping", flush=True)
+            print("系统可用内存低于 5.2 GiB，已中止，已写完的成片保留。", flush=True)
             os._exit(76)
         time.sleep(.25)
 
 
 @torch.inference_mode()
-def main():
+def _render():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--aux", type=Path, default=HERE/"components")
     ap.add_argument("--jobs", type=Path)
     ap.add_argument("--output", type=Path, default=HERE/"outputs"/time.strftime("%Y%m%d-%H%M%S"))
     ap.add_argument("--plan", action="store_true", help="only inspect headers and budgets on CPU")
+    ap.add_argument("--engine", choices=ENGINES, default=DEFAULT_ENGINE,
+                    help="legacy, fast (INT8 experts) or bf16 (BF16 experts). Default: %(default)s. Both accelerated modes try SageAttention.")
     args = ap.parse_args()
+    stream.expert_mode = ENGINES[args.engine]
+    if stream.expert_mode is not None:
+        from backend import hm_q2
+    print("ENGINE", args.engine, flush=True)
     queue = jobs(args.jobs)
     files = weights.inspect_checkpoint(args.model)
     _, gpu, host = loader4090.plan(files, 40, 87, checks={})
@@ -90,7 +100,7 @@ def main():
     if args.plan:
         return
     if available() < 97:
-        raise MemoryError("need at least 97 GiB available before starting")
+        raise MemoryError("启动前至少需要 97 GiB 可用系统内存。")
     loader4090.protect(host)
     threading.Thread(target=monitor, daemon=True).start()
     args.output.mkdir(parents=True, exist_ok=False)
@@ -104,7 +114,10 @@ def main():
     torch.cuda.empty_cache()
     vaes = decoders(args.aux, args.model, device)
     swap = weights.Swap(16, 512, True, True, 87, 40)
+    boot = time.perf_counter()
     session = lowbit4090.load_resident(files, device, gpu_gib=40, host_gib=87)
+
+    print("LOAD_SEC", time.perf_counter() - boot, flush=True)
 
     def sample(prompt, steps, seed):
         return sampler.sample(args.model, swap, states[prompt], 848, 480, 5., 12.5, steps,
@@ -114,16 +127,37 @@ def main():
         session.pipe.watch.collect("warmup")
         lock_libraries()
         for i, (prompt, seed) in enumerate(queue, 1):
+            wall = time.perf_counter()
             start = process_usage()
-            payload = finish(*sample(prompt, 16, seed), device, *vaes)
+            latents = sample(prompt, 16, seed)
+            print("SAMPLING_SEC", i, time.perf_counter() - wall, flush=True)
+            payload = finish(*latents, device, *vaes)
+            del latents
             name = args.output/f"q2-{i:02d}-{seed}.mp4"
             tmp = name.with_suffix(".tmp")
             tmp.write_bytes(payload)
             tmp.replace(name)
             session.pipe.watch.report(f"muxed-{i}", start, process_usage(), name.with_suffix(".json"))
-            print(name, flush=True)
+            print(name, "CLIP_SEC", time.perf_counter() - wall, "peak_GiB",
+                  torch.cuda.max_memory_allocated()/2**30, "reserved_GiB",
+                  torch.cuda.max_memory_reserved()/2**30, flush=True)
     finally:
         session.close()
+
+
+def main():
+    try:
+        _render()
+    except (MemoryError, RuntimeError, OSError) as exc:
+        note = str(exc)
+        if isinstance(exc, torch.cuda.OutOfMemoryError) or "CUDA workspace" in note or "CUDA out of memory" in note:
+            reason = "显存不足，请检查可用显存和其他 GPU 任务。"
+        elif isinstance(exc, MemoryError) or getattr(exc, "errno", None) == 12 or any(
+                msg in note.lower() for msg in ("cannot allocate memory", "can't allocate memory", "out of memory")):
+            reason = "内存或资源限制不满足要求，请检查可用内存、锁页额度和进程组上限。"
+        else:
+            raise
+        raise SystemExit(f"{reason}已写完的成片保留。详情：{note}") from None
 
 
 if __name__ == "__main__":
