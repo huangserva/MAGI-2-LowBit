@@ -1,0 +1,196 @@
+"""Eager 1/2-bit MAGI loader. Read once in offset order, then close every shard.
+Only packed expert indices and sign bytes can be offloaded. These buffers are
+powers of two, so the pinned allocator never rounds a partial bank upwards.
+"""
+import hashlib
+import re
+import math
+import json
+import os
+from pathlib import Path
+from contextlib import contextmanager
+import torch
+from .lowbit4090 import Resident,Shard
+from .stream import StreamingTransformer,config
+from .watch4090 import Watch,lock_libraries
+
+G=1<<30
+TYPES=dict(F32=torch.float32,F16=torch.float16,BF16=torch.bfloat16,
+           F8_E4M3=torch.float8_e4m3fn,U8=torch.uint8,I8=torch.int8,I16=torch.int16)
+
+class ShardCheck:
+    """Hash the exact header bytes from planning and the payload as it is staged."""
+    def __init__(self,path):
+        self.path=path
+        try:
+            with path.with_suffix('.sha256').open('rb') as side:
+                fields=side.read(256)
+            match=re.fullmatch(rb'([a-fA-F0-9]{64})[ \t]+\*?'+re.escape(os.fsencode(path.name))+rb'\r?\n?',fields)
+        except OSError as exc:
+            raise OSError(f'Missing or unreadable SHA-256 for {path}') from exc
+        if not match:raise ValueError(f'Invalid SHA-256 record for {path}')
+        self.expected=match[1].decode().lower()
+        self.digest=hashlib.sha256()
+        self.identity=None
+
+    def check_file(self,f):
+        info=os.fstat(f.fileno())
+        current=(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+        if self.identity is not None and current!=self.identity:
+            raise OSError(f'Shard changed during loading: {self.path}')
+        self.identity=current
+
+    def verify(self,f):
+        self.check_file(f)
+        actual=self.digest.hexdigest()
+        if actual!=self.expected:
+            raise OSError(f'SHA-256 mismatch for {self.path}: expected={self.expected} actual={actual}')
+
+
+def header(path,check=None):
+    with path.open('rb',buffering=0) as f:
+        if check is not None:check.check_file(f)
+        prefix=f.read(8)
+        n=int.from_bytes(prefix,'little')
+        if not 0<n<=16<<20:raise ValueError(path)
+        raw=f.read(n)
+        if len(prefix)!=8 or len(raw)!=n:raise EOFError(path)
+        if check is not None:
+            check.digest.update(prefix)
+            check.digest.update(raw)
+        try:h=json.loads(raw)
+        except ValueError as exc:raise ValueError(f'Invalid header in {path}') from exc
+        h.pop('__metadata__',None)
+        if not h:raise ValueError(f'Empty shard {path}')
+        pos=n+8
+        for key,meta in sorted(h.items(),key=lambda item:item[1]['data_offsets'][0]):
+            start,end=meta['data_offsets']
+            shape=tuple(meta['shape'])
+            dtype=TYPES[meta['dtype']]
+            if start+n+8!=pos or end-start!=math.prod(shape)*dtype.itemsize or any(d<=0 for d in shape):
+                raise ValueError(f'Invalid storage interval {path} {key}')
+            tier='gpu'
+            if key.endswith('.comfy_quant'):tier='meta'
+            elif '.moe_mlp.W_' in key and key.endswith(('.weight','.weight_idx','.weight_signs')):
+                tier='codes'
+                if dtype!=torch.uint8 or end-start not in (G//2,G,2*G):
+                    raise ValueError(f'Expected 1/2-bit expert payload at {path} {key}')
+            yield [key,shape,dtype,pos,end-start,tier]
+            pos+=end-start
+        if pos!=os.fstat(f.fileno()).st_size:raise ValueError(path)
+
+def plan(files,gpu_gib,host_gib,*,checks=None):
+    if len(files)!=41 or len(set(files))!=41:raise ValueError('Expected 41 distinct ordered files')
+    if any(path.name!=f'model-{i:05d}-of-00041.safetensors' for i,path in enumerate(files,1)):
+        raise ValueError('Shards out of order')
+    if not (math.isfinite(gpu_gib) and math.isfinite(host_gib) and gpu_gib>0 and host_gib>0):
+        raise ValueError('Invalid memory budget')
+    specs=[]
+    for path in files:
+        check=None
+        if checks is not None:
+            check=checks[path]=ShardCheck(path)
+        try:specs.append(list(header(path,check)))
+        except (KeyError,TypeError,AttributeError,IndexError,ValueError) as exc:
+            raise ValueError(f'Invalid header in {path}: {exc}') from exc
+    gpu=sum(s[4] for group in specs for s in group if s[-1]=='gpu')
+    host=0
+    for group in specs:
+        for s in group:
+            if s[-1]!='codes':continue
+            if gpu+s[4]<=gpu_gib*G:
+                s[-1]='gpu'
+                gpu+=s[4]
+            else:
+                s[-1]='host'
+                host+=s[4]
+    if host>host_gib*G or gpu>gpu_gib*G:
+        raise MemoryError(f'Model needs {gpu/G:.4f} GiB GPU + {host/G:.4f} GiB pinned')
+    return specs,gpu,host
+
+def protect(n):
+    mem=dict(row.split(':') for row in Path('/proc/meminfo').read_text().splitlines())
+    cg=Path('/sys/fs/cgroup')/Path('/proc/self/cgroup').read_text().strip()[3:].lstrip('/')
+    stats=dict((k,int(v)) for k,v in (row.split() for row in (cg/'memory.stat').read_text().splitlines()))
+    if (cg/'memory.swap.max').read_text().strip()!='0':raise MemoryError('Run under MemorySwapMax=0')
+    floor=max(float(os.getenv('MAGI_FLOOR','5')),5)+.5
+    if int(mem['MemAvailable'].split()[0])*1024<n+floor*G:
+        raise MemoryError(f'Available system memory would fall below {floor} GiB')
+    if sum(stats[k] for k in ('anon','shmem','kernel'))+n+G>int((cg/'memory.max').read_text()):
+        raise MemoryError('Process memory limit too low')
+
+class Session:
+    def __init__(self,pipe,files):
+        self.pipe,self.files=pipe,tuple(files)
+        self.config=config()
+        self.active=False
+    @contextmanager
+    def open(self,root,swap,device,advance,interrupt,cfg,*,files=None):
+        if self.active or not self.pipe.ready or (files is not None and tuple(map(Path,files))!=self.files):
+            raise ValueError('Closed, busy or mismatched resident session')
+        if swap.experts_per_batch!=16 or swap.token_chunk!=512 or not swap.prefetch:
+            raise ValueError('Use the tested 16/512 prefetch schedule')
+        self.active=True
+        try:
+            model=StreamingTransformer(root,swap,device,advance,interrupt,cfg,files=self.files,resident=self.pipe)
+            try:yield model
+            finally:model.close()
+        finally:self.active=False
+    def close(self):
+        if self.active:raise RuntimeError('Session in use')
+        try:self.pipe.finish()
+        finally:
+            if self.pipe.watch is not None:self.pipe.watch.close()
+            self.pipe.ready=False
+            self.pipe.handles.clear()
+
+def exact(f,view,digest):
+    while len(view):
+        size=f.readinto(view)
+        if not size:raise EOFError(f.name)
+        digest.update(view[:size])
+        view=view[size:]
+
+@torch.inference_mode()
+def load_resident(files,device,gpu_gib=40,host_gib=87):
+    files=tuple(map(Path,files))
+    checks={}
+    specs,gpu,host=plan(files,gpu_gib,host_gib,checks=checks)
+    device=torch.device(device)
+    if torch.cuda.mem_get_info(device)[0]<gpu+5.6*G:raise MemoryError('Insufficient CUDA workspace')
+    pipe=Resident(device)
+    pipe.gpu,pipe.host=gpu,host
+    scratch=torch.empty(16<<20,dtype=torch.uint8,pin_memory=True)
+    view=memoryview(scratch.numpy())
+    for i,(path,group) in enumerate(zip(files,specs),-1):
+        h=pipe.handles[i]=Shard()
+        with path.open('rb',buffering=0) as f:
+            check=checks[path]
+            check.check_file(f)
+            f.seek(group[0][3])
+            for key,shape,dtype,offset,size,tier in group:
+                if f.tell()!=offset:raise ValueError(path)
+                if tier=='host':protect(size)
+                tensor=torch.empty(shape,dtype=dtype,device=device if tier=='gpu' else 'cpu',
+                                   pin_memory=True if tier=='host' else False)
+                raw=tensor.reshape(-1).view(torch.uint8)
+                for j in range(0,size,len(view)):
+                    dest=raw[j:j+len(view)]
+                    if tier=='gpu':
+                        exact(f,view[:dest.numel()],check.digest)
+                        dest.copy_(scratch[:dest.numel()])
+                    else:exact(f,memoryview(dest.numpy()),check.digest)
+                h.values[key]=tensor
+                if size>=128<<20:
+                    os.posix_fadvise(f.fileno(),offset,size,os.POSIX_FADV_DONTNEED)
+            if f.tell()!=os.fstat(f.fileno()).st_size:raise ValueError(path)
+            check.verify(f)
+        if 2<=i<38:
+            for name,n,k in (('gate_up',4096,512),('down',512,2048)):
+                h.bank(f'block.layers.{i}.mlp.moe_mlp.W_{name}',(4096,n,k))
+    torch.cuda.synchronize(device)
+    if os.getenv("MAGI_LOCK_LIBS")=="1":lock_libraries()
+    pipe.watch=Watch(files)
+    pipe.watch.check_detached("loaded")
+    pipe.ready=True
+    return Session(pipe,files)

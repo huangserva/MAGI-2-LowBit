@@ -1,0 +1,14 @@
+.venv/
+runtime/
+outputs/
+components/
+model/
+__pycache__/
+*.so
+*.pyc
+*.safetensors
+*.gguf
+upstream/
+bf16/
+int4/
+rebuilt/

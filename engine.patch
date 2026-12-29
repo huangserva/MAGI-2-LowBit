@@ -1,0 +1,203 @@
+--- a/backend/memory.py
++++ b/backend/memory.py
+@@ -4,0 +5,2 @@
++import os
++from pathlib import Path
+@@ -70,0 +73,14 @@
++    if os.getenv('MAGI_FAST')=='1':
++        # Only this local single-pass profile has an explicit cgroup and a bounded
++        # O_DIRECT ring. No two-shard buffered read-ahead allowance is needed.
++        if session is not None or not 60 <= options.ram_cache_gb <= 75:
++            raise ValueError("Direct mode requires keep_cache=false and 60..75 GiB RAM")
++        cg = next(x[3:] for x in Path("/proc/self/cgroup").read_text().splitlines()
++                  if x.startswith("0::"))
++        limit = (Path("/sys/fs/cgroup") / cg.lstrip("/") / "memory.max").read_text().strip()
++        if limit == "max":
++            raise MemoryError("Run the 4090 profile in the capped benchmark service")
++        cap = min(int(limit)//_GIB - 10, int(ram_gib)-21, int(options.ram_cache_gb))
++        if cap < 60:
++            raise MemoryError("Insufficient memory for 4090 profile")
++        safe = replace(safe, ram_cache_gb=cap)
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -2 +2 @@
+-from contextlib import closing
++from contextlib import closing, ExitStack
+@@ -61 +61 @@
+-    cfg = config()
++    cfg = session.config if hasattr(session,"config") else config()
+@@ -82 +82 @@
+-    with scope as model:
++    with scope as model, ExitStack() as guards:
+@@ -99,0 +100,13 @@
++        from . import timing4090 as trace
++        pair = None
++        if trace.root and trace.os.getenv('MAGI_PAIR') == '1':
++            from .parity4090 import Pair
++            if not model.direct or first_frame is not None:
++                raise ValueError("Parity mode is for direct T2V only")
++            pair = model.pair = Pair(root,model,seq,video,audio,device)
++        readers=getattr(getattr(model,'_staging',None),'readers',None)
++        if readers is not None and not pair:
++            from .shard4090 import task_snapshot,audit_process
++            from .watch4090 import Watch
++            opens=Watch(list(model._staging.paths.values()),open_only=True)
++            guards.callback(opens.close)
+@@ -100,0 +114,6 @@
++            if trace.root:
++                trace.start(i)
++            if getattr(model,'direct',False):
++                model.more = i+1 < steps
++            if readers is not None and not pair:
++                baseline=task_snapshot()
+@@ -106,0 +126,2 @@
++            if pair:
++                pair.before(times,float(at[i]))
+@@ -107,0 +129,2 @@
++            if pair:
++                pair.after(times,float(at[i]),(vt[i]-vt[i+1]).to(device),(at[i]-at[i+1]).to(device))
+@@ -118,0 +142,11 @@
++            if getattr(model,"direct",False) and not pair:
++                planned=sum(model._staging.expected.values())
++                if planned==0 and getattr(model._staging,'ready',False):
++                    log.info("Resident diffusion step, process storage reads %d bytes",after-before)
++                elif readers is not None:
++                    opens.verify(i+1)
++                    audit_process(i+1,planned,after-before,readers,baseline)
++                elif after-before!=planned:
++                    raise OSError(f"Step {i+1} unexpected process read {after-before}, expected {planned}. See io shard log.")
++            if trace.root:
++                trace.finish(elapsed, after-before)
+@@ -122,0 +157,3 @@
++        if pair:
++            pair.model.close()
++            torch.save((pair.video.cpu(),pair.audio.cpu()),Path(trace.root)/'reference_latents.pt')
+--- a/backend/stream.py
++++ b/backend/stream.py
+@@ -94 +94 @@
+-            setattr(obj, "source_" + attr, Matrix(handle, prefix + name, param.shape, cache, source=source))
++            setattr(obj, "source_" + attr, handle.bank(prefix + name, param.shape) if hasattr(handle,"bank") else Matrix(handle, prefix + name, param.shape, cache, source=source))
+@@ -160 +160,8 @@
+-    with BankReader(gate, down, x.device, prefetch, staging=staging) as reader:
++    if hasattr(staging,"reader"):
++        source=staging.reader(gate,down)
++    elif hasattr(staging, "take"):
++        from .direct4090 import Reader
++        source = Reader(staging, gate, down)
++    else:
++        source = BankReader(gate, down, x.device, prefetch, staging=staging)
++    with source as reader:
+@@ -169 +176 @@
+-    return [t if (fmt == "asym_w4a8_int8" and i == 3) else t[lo:hi] for i, t in enumerate(parts)]
++    return [t if (fmt in ("asym_w4a8_int8","qtip_tcq_2bit","quip_e8p_2bit") and i == 3) else t[lo:hi] for i, t in enumerate(parts)]
+@@ -204 +211 @@
+-                      options, limit, acc):
++                      options, limit, acc, prepared=None):
+@@ -222 +229,4 @@
+-            groups = prepare_groups(sizes if sizes is not None else (stop - start,))
++            counts = sizes if sizes is not None else (stop - start,)
++            groups = prepare_groups(counts) if prepared is None else next(prepared)
++            if prepared is not None and groups.counts != tuple(counts):
++                raise RuntimeError("Grouped GEMM table does not match expert schedule")
+@@ -290,0 +301,4 @@
++    prepared = None
++    if hasattr(reader, "pipe"):
++        from .direct4090 import group_tables
++        prepared = group_tables(schedule, limit, src.device, _expert_chunks, prepare_groups)
+@@ -310 +324 @@
+-                          options, limit, acc)
++                          options, limit, acc, prepared)
+@@ -324,0 +339,3 @@
++    if hasattr(reader,"pipe") and reader.layer<6:
++        return _heads_pipelined(moe,options,interrupt,reader,src,out,routing,bias,
++                                limit=max(2048,options.token_chunk*8))
+@@ -456 +473,2 @@
+-    with safe_open(path, framework="pt", device="cpu") as f:
++    direct = hasattr(staging,"handles")
++    with (staging.handles[i] if direct else safe_open(path, framework="pt", device="cpu")) as f:
+@@ -459 +477 @@
+-        _load(f, layer, f"block.layers.{i}.", hidden.device, cache, source=path)
++        _load(f, layer, f"block.layers.{i}.", hidden.device, None if direct else cache, source=None if direct else path)
+@@ -467,2 +485,6 @@
+-            for sl, _, _ in chunks(ctx.sizes, options.token_chunk):
+-                s[sl].copy_(branch.post(s[sl], out[sl], post[sl], res[sl]))
++            if direct:
++                from .post4090 import update
++                update(s,out,post,res)
++            else:
++                for sl, _, _ in chunks(ctx.sizes, options.token_chunk):
++                    s[sl].copy_(branch.post(s[sl], out[sl], post[sl], res[sl]))
+@@ -474 +496 @@
+-    def __init__(self, root, options, device, on_layer, interrupt, cfg=None, *, files=None):
++    def __init__(self, root, options, device, on_layer, interrupt, cfg=None, *, files=None, resident=None):
+@@ -486 +508,21 @@
+-        with safe_open(self.files[0], framework="pt", device="cpu") as f:
++        self.direct = False
++        if resident is not None:
++            self._staging=resident
++            self.direct=self.cache.direct=self.cache.frozen=True
++            self.cache.vram_used=resident.gpu
++            self.cache.ram_used=resident.host
++            self.step,self.more=0,False
++        elif __import__('os').getenv('MAGI_FAST') == '1':
++            from .direct4090 import Pipeline
++            if (not self.cache or self._device.type != 'cuda' or not options.prefetch
++                    or options.experts_per_batch != 16 or options.token_chunk != 512
++                    or len(self.files) != 41 or not 30 <= options.vram_cache_gb <= 39
++                    or not 60 <= options.ram_cache_gb <= 75):
++                raise ValueError('4090 pipeline requires the benchmark configuration')
++            self._staging = Pipeline(list(enumerate(self.files,start=-1)),
++                                     self.cache,self._device)
++            self.direct = True
++            self.cache.direct = True
++            self.step = 0
++            self.more = False
++        with (self._staging.handles[-1] if self.direct else safe_open(self.files[0], framework="pt", device="cpu")) as f:
+@@ -498,0 +541,13 @@
++        if self.direct:
++            self._staging.begin(self.step,self.more)
++            for i,file in enumerate(layer_files):
++                self._staging.current = i
++                run_layer(file,i,hidden,rope,ctx,self.cfg,self.options,self.interrupt,
++                          self.cache,staging=self._staging)
++                if getattr(self,'pair',None):
++                    self.pair.layer(i,hidden)
++                self.on_layer()
++            self._staging.finish(self.step+1)
++            self.step += 1
++            self.cache.frozen = True
++            return
+@@ -586,0 +642,6 @@
++
++
++if __import__('os').getenv("MAGI_TRACE"):
++    import sys
++    from . import timing4090
++    timing4090.install(sys.modules[__name__])
+--- a/backend/weights.py
++++ b/backend/weights.py
+@@ -217,0 +218,3 @@
++    if os.getenv("MAGI_FAST")=="1":
++        from .shard4090 import paths
++        return paths(root)
+@@ -274,0 +278,3 @@
++    if fmt in ("binary_ldlq_1bit","qtip_tcq_2bit","quip_e8p_2bit"):
++        from .lowbit4090 import decode
++        return decode(fmt,data)
+@@ -1127,0 +1134,4 @@
++            if os.getenv("MAGI_DETAIL") == "1":
++                from . import timing4090 as trace
++                start_copy = torch.cuda.Event(enable_timing=True)
++                start_copy.record()
+@@ -1128,0 +1139,4 @@
++            if os.getenv("MAGI_DETAIL") == "1":
++                end_copy = torch.cuda.Event(enable_timing=True)
++                end_copy.record()
++                trace.events.append(("H2D", start_copy, end_copy))
+@@ -1236,0 +1251,3 @@
++                if os.getenv("MAGI_DETAIL") == "1":
++                    from . import timing4090 as trace
++                    t0 = trace.clock()
+@@ -1237,0 +1255,2 @@
++                if os.getenv("MAGI_DETAIL") == "1":
++                    trace.cpu["wait_batch"].append((t0, trace.clock()))
