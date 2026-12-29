@@ -6,6 +6,8 @@
 
 ![同帧对照。左列 4bit，中列 2bit，右列 1bit。各行依次为第 0、14、20、30、46、62 帧](assets/nightmarket-4-2-1.jpg)
 
+[Hugging Face 模型与校验清单](https://huggingface.co/huangserva/MAGI-2-Q2) · [GitHub 代码与装机说明](https://github.com/huangserva/MAGI-2-Q2)
+
 左到右依次为 4bit、2bit、1bit。三版使用[同一提示词](nightmarket.txt)和种子 42，行号按第 0、14、20、30、46、62 帧取样。**2bit 能出片，但颠锅时面条会鼓成球**，厨师从画面偏右移到正中，外观和构图也变了。1bit 从头到尾只剩彩色斑纹，未提供权重。只测了这一道题，未测对白准确率、口型或其他题材。
 
 > **Terms for all recipients.** The [full license](LICENSE), including Sections III–VII, Annex 1, disclaimers and limitations of liability, binds recipients. No commercial use of the model or outputs, including for-profit evaluation or free hosted inference, without a separate written license. No training or improving other AI models with the model or outputs without specific prior written authorization. The Section V.2 exception covers non-commercial MAGI-2 weight-based derivatives. Keep the same restrictions and notices when redistributing.
@@ -27,7 +29,7 @@
 
 ## 安装和 CPU 核对
 
-在 Linux x86-64、Python 3.12、Git、venv 下，从本项目根目录执行。权重、索引、同名 .sha256、配置和音频统计文件放在同一个目录。完整模型仓库可直接在根目录运行。若只拿到代码，请将配套模型快照放到 `model/`。所有命令使用 Bash。
+在 Linux x86-64、Python 3.12、Git、venv 下，从本项目根目录执行。权重、索引、同名 .sha256、配置和音频统计文件放在同一个目录。完整模型仓库可直接在根目录运行。若只拿到代码，请将[配套模型快照](https://huggingface.co/huangserva/MAGI-2-Q2/tree/main)放到 `model/`。安装了 hf 命令行的用户可先在代码根目录执行 `hf download huangserva/MAGI-2-Q2 --local-dir model`。所有命令使用 Bash。
 
 ```bash
 export MODEL="$PWD"
