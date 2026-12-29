@@ -1,4 +1,4 @@
-# 2bit 专家量化版，基于 MAGI-2 / Based on MAGI-2
+# MAGI-2 低比特版，基于 MAGI-2 / Low-bit builds based on MAGI-2
 
 [![2bit 成片，点开看有声版](assets/nightmarket-q2.gif)](assets/nightmarket-q2.mp4)
 
@@ -10,7 +10,15 @@
 
 ![同帧对照。左列 4bit，中列 2bit，右列 1bit。各行依次为第 0、14、20、30、46、62 帧](assets/nightmarket-4-2-1.jpg)
 
-[Hugging Face 模型与校验清单](https://huggingface.co/huangserva/MAGI-2-Q2) · [魔搭模型与校验清单](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)
+## 版本 / Versions
+
+| 版本 | 主模型大小 | 状态 | 下载 |
+| --- | --- | --- | --- |
+| **2bit** | 134.78 GB | 已发布，能出片 / Released | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)（41 片齐全） · [Hugging Face](https://huggingface.co/huangserva/MAGI-2-Q2)（权重上传中 / uploading） |
+| 1bit + 2bit 混合 | 118.67 GB | 实验中，出过一条正常短片 / Experimental | 未提供 / Not available |
+| 1bit | 约 77 GB | 旧版整条花屏，正在改压法 / In progress | 未提供 / Not available |
+
+本页下面的安装、命令和实测都是 2bit 版的。1bit 的进展和文件以后放在 [1bit/](1bit/README.md)。
 
 左到右依次为 4bit、2bit、1bit。三版使用[同一提示词](nightmarket.txt)和种子 42，行号按第 0、14、20、30、46、62 帧取样。**2bit 能出片，但颠锅时面条会鼓成球**，厨师从画面偏右移到正中，外观和构图也变了。1bit 从头到尾只剩彩色斑纹，未提供权重。
 
@@ -53,7 +61,7 @@
 
 ## 安装和 CPU 核对
 
-在 Linux x86-64、Python 3.12、Git、venv 下，从本项目根目录执行。权重、索引、同名 .sha256、配置和音频统计文件放在同一个目录。完整模型仓库可直接在根目录运行。若只拿到代码，请将[配套模型快照](https://huggingface.co/huangserva/MAGI-2-Q2/tree/main)放到 `model/`。安装了 hf 命令行的用户可先在代码根目录执行 `hf download huangserva/MAGI-2-Q2 --local-dir model`。所有命令使用 Bash。
+在 Linux x86-64、Python 3.12、Git、venv 下，从本项目根目录执行。权重、索引、同名 .sha256、配置和音频统计文件放在同一个目录。完整模型仓库可直接在根目录运行。若只拿到代码，请将[配套模型快照](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)放到 `model/`。安装了魔搭命令行的用户可先在代码根目录执行 `modelscope download --model servasyy/MAGI-2-Q2 --local_dir model`。Hugging Face 的权重传齐后，也可用 `hf download huangserva/MAGI-2-Q2 --local-dir model`。所有命令使用 Bash。
 
 ```bash
 export MODEL="$PWD"
@@ -111,7 +119,7 @@ python -I quant/pack.py --bf16 bf16 --int4 int4 --output rebuilt
 
 ## English
 
-This unofficial modification based on MAGI-2 quantizes only the routed experts in 36 layers. Other tensors come from mesmertech INT4-ConvRot. The 41 shards total 134.78 GB. Left to right the comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided.
+This unofficial modification based on MAGI-2 quantizes only the routed experts in 36 layers. Other tensors come from mesmertech INT4-ConvRot. The 41 shards total 134.78 GB. Left to right the comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. Work on 1-bit and mixed builds is tracked in [1bit/](1bit/README.md). The complete 2-bit weights are on ModelScope; the Hugging Face copy is still uploading.
 
 The test system ran Linux with one 48 GiB RTX 4090 and 123.46 GiB system RAM. Peak PyTorch allocation was 42.81 GiB with 86 GiB pinned for weights. The 65-frame 848 × 480 run took 1,243.376 seconds from startup, including 771.616 seconds to load and verify. Sampling through muxing took 411.248 seconds. These timings describe the original single-clip run. Other hardware remains untested.
 
