@@ -343,12 +343,18 @@ class Release(unittest.TestCase):
         os.mkfifo(box/"004.json")
         (box/"005.json").write_text(json.dumps([dict(prompt=chr(0xd800))]))
         (box/"006.json").write_text('[{"prompt":"bad"}]')
-        (box/"007.json").write_bytes(b"\xff")
-        (box/"008.json").write_text('[{"prompt":"ok"}]')
+        (box/"000.json").write_bytes(b"\xff")
+        (box/"007.json").write_text('[{"prompt":"key"}]')
+        (box/"008.json").write_text('[{"prompt":"unknown"}]')
+        (box/"009.json").write_text('[{"prompt":"ok"}]')
 
         def validate(jobs):
             if jobs[0].prompt == "bad":
                 raise TypeError("tokenizer")
+            if jobs[0].prompt == "key":
+                raise KeyError("tokenizer")
+            if jobs[0].prompt == "unknown":
+                raise Exception("other tokenizer error")
 
         rename = Path.rename
         def race(src, dest):
@@ -362,7 +368,7 @@ class Release(unittest.TestCase):
             self.assertEqual(next(batches)[0].prompt, "ok")
             (box/"stop").touch()
             self.assertFalse(list(batches))
-        self.assertEqual(len(list(box.glob("*.rejected"))), 6)
+        self.assertEqual(len(list(box.glob("*.rejected"))), 8)
         self.assertEqual(len(list(box.glob("*.done"))), 1)
 
     def test_private_inbox(self):
@@ -386,8 +392,12 @@ class Release(unittest.TestCase):
         Image.new("RGB", (848,480), "red").save(outside)
         image.unlink()
         image.symlink_to(outside)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError,"符号链接"):
             clips.image_rgb(job.first)
+        link = self.path / "startup.json"
+        link.symlink_to(data)
+        with self.assertRaisesRegex(ValueError,"符号链接"):
+            clips.read(link, opt, "initial")
 
     def test_legacy_error(self):
         with patch.object(run, "_render", side_effect=ValueError("nonfinite output")), \

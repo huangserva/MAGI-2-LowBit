@@ -1,5 +1,6 @@
 """Opt-in Q2 clip lists. No model imports and no work at import time."""
 from dataclasses import dataclass
+import errno
 import io
 import json
 import os
@@ -47,7 +48,12 @@ def open_inbox(box):
 
 def read_regular(path, limit):
     """Check the opened file. Nonblocking open prevents a FIFO from stalling a batch."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ValueError(f"清单和首帧均不接受符号链接：{path}") from error
+        raise
     with os.fdopen(fd, "rb") as f:
         info = os.fstat(f.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
@@ -180,7 +186,11 @@ def batches(initial, args, default, validate):
                     raise ValueError("追加清单必须是普通文件")
                 jobs = read(dest, args, default, count)
                 validate(jobs)
-            except (OSError, ValueError, TypeError, SyntaxError, RecursionError) as error:
+            except MemoryError:
+                raise  # Resource protection must still terminate the process.
+            except Exception as error:
+                # Confine parser and tokenizer failures to this incoming manifest.
+                # Execution, CUDA and writeout errors remain outside this handler.
                 receipt(dest, ".rejected")
                 print("REJECT", src.name, error, flush=True)
                 continue

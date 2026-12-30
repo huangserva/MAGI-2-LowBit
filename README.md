@@ -193,7 +193,7 @@ bash render.sh --model "$MODEL"
 
 ### 先检查，再运行
 
-12 步单片可直接运行 `bash render.sh --model "$MODEL" --steps 12`。带首帧或续接要另备上表中的 `components/Wan2.2_VAE.pth`。首帧用 848×480 或 1664×936 单帧 PNG，程序在 CPU 上居中裁切、缩放并编码。以下例子把两段写进 `story.json`，首图路径相对清单目录。
+12 步单片可直接运行 `bash render.sh --model "$MODEL" --steps 12`。带首帧或续接要另备上表中的 `components/Wan2.2_VAE.pth`。首帧用 848×480 或 1664×936 单帧 PNG，程序在 CPU 上居中裁切、缩放并编码。以下例子把两段写进 `story.json`，首图路径相对清单目录。启动清单及首帧 PNG 须为普通文件，均不接受符号链接。
 
 ```json
 [

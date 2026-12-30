@@ -77,6 +77,32 @@ class Native(unittest.TestCase):
             self.assertTrue(torch.equal(frames[-1],frames[-2]))
             self.assertFalse(torch.equal(frames[-2],frames[-3]))
 
+    def test_finish_25(self):
+        class FakeWindows:
+            def windows(self, z):
+                _, _, t, h, w = z.shape
+                signals = torch.linspace(-1, 1, 4*t-3)
+                yield signals[None, :, None, None].expand(3, -1, 16*h, 16*w)
+
+        def ear(z, interrupt=None):
+            return torch.zeros(1, 2, z.shape[1]*1024)
+
+        for n, t, a, samples in [(150,38,259,264600), (186,47,321,328104)]:
+            def pack(rgb, wave, *, fps):
+                self.assertEqual(fps, 25)
+                self.assertEqual(rgb.shape, (n,480,848,3))
+                self.assertEqual(wave.shape, (samples,2))
+                self.assertEqual(Fraction(n,fps), Fraction(len(wave),44100))
+                self.assertTrue((rgb[-1] == rgb[-2]).all())
+                self.assertFalse((rgb[-2] == rgb[-3]).all())
+                return rgb[-1].tobytes()
+            with r.tempfile.TemporaryDirectory() as tmp, patch.object(r.run,"movie",side_effect=pack):
+                tail = Path(tmp)/"tail.part"
+                pixels = r.run.finish(torch.zeros(48,t,30,53), torch.zeros(a,64), "cpu",
+                                      FakeWindows(), ear, dict(mean=torch.zeros(64),std=torch.ones(64)),
+                                      count=n, tail=tail, fps=25)
+                self.assertEqual(pixels, r.clips.image_rgb(tail).tobytes())
+
     def test_mux(self):
         for n,w,h,fps in [(65,848,480,12.5),(150,848,480,25),(186,848,480,25)]:
             with patch.object(mux,'av',MagicMock()) as av:
