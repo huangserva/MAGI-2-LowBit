@@ -147,7 +147,7 @@ class Release(unittest.TestCase):
         short.write_bytes(b"fake")
         bad = self.path/"bad.png"
         Image.new("RGB",(100,100)).save(bad)
-        for opts in (["--steps","8"], ["--steps","10"], ["--frames","193"], ["--frames","64"],
+        for opts in (["--steps","4"], ["--steps","10"], ["--frames","193"], ["--frames","64"],
                      ["--vram-gb","24"], ["--steps","6"], ["--dmd2",str(short)],
                      ["--steps","6","--dmd2","missing.safetensors"], ["--steps","6","--dmd2",str(short)],
                      ["--idle-seconds","1"], ["--first-frame",str(bad)], ["--steps","12","--first-frame",str(bad)]):
@@ -157,6 +157,68 @@ class Release(unittest.TestCase):
                 run.main()
         with patch.object(dmd2,"SIZE",4), self.assertRaisesRegex(ValueError,"SHA-256"):
             dmd2.load_cpu(short)
+
+    def test_eight_only(self):
+        path = self.path / "jobs.json"
+        path.write_text('[{"steps":8}]')
+        for startup, options in ((None, ["--steps","8"]), (path, [])):
+            opt = args("--dmd2","external",*options)
+            self.assertTrue(clips.configure(opt))
+            self.assertEqual(clips.read(startup,opt,"example"),[clips.Job("example",42,8,None,False)])
+
+    def test_eight_requires_current_adapter(self):
+        old = self.path / "magi2_dmd2_v3_4-6step_WIP_g0042.safetensors"
+        old.write_bytes(b"wrong version")
+        initial = self.path / "jobs.json"
+        initial.write_text('[{"steps":8}]')
+        for request in (["--steps","8"], ["--jobs",str(initial),"--steps","16"]):
+            for opt, reason in (([], "8 步需要 --dmd2"),
+                                (["--dmd2",str(self.path/"missing")], "找不到"),
+                                (["--dmd2",str(old)], "长度不符")):
+                with self.subTest(request=request, reason=reason), \
+                     patch.object(sys,"argv",["run.py","--model","model","--plan",*request,*opt]), \
+                     patch.object(run.weights,"inspect_checkpoint",side_effect=AssertionError("model opened")), \
+                     self.assertRaisesRegex(SystemExit,reason):
+                    run._render()
+        # Simulate the oversized file by metadata alone, without storing an adapter.
+        with patch.object(Path, "is_file", return_value=True), \
+             patch.object(Path, "stat", return_value=SimpleNamespace(st_size=184_000_000)), \
+             self.assertRaisesRegex(ValueError, "长度不符"):
+            dmd2.load_cpu(old)
+        with patch.object(dmd2, "SIZE", old.stat().st_size), self.assertRaisesRegex(ValueError, "SHA-256"):
+            dmd2.load_cpu(old)
+
+    def test_eight_euler_schedule(self):
+        # Independent reference for shift 7/3 at u = (8-i)/8. Include both endpoints.
+        ref_v = torch.tensor([7*k/(8+6*k) for k in range(8,-1,-1)], dtype=torch.float32)
+        ref_a = torch.tensor([3*k/(8+2*k) for k in range(8,-1,-1)], dtype=torch.float32)
+        first = torch.full((48,1,30,53), -1.25)
+        for fps, frames in ((12.5,65), (25,150)):
+            session = SimpleNamespace(config=stream.config(), open=lambda *a, **kw: contextlib.nullcontext(Proxy()))
+            previous = None
+            count = 0
+            def forward(seq, model, v, vt, u, at):
+                nonlocal previous, count
+                i = count
+                self.assertEqual(vt[0].item(), 0)
+                self.assertTrue(torch.equal(first, v[:, :1]))
+                self.assertTrue((vt[1:] == ref_v[i]).all())
+                self.assertEqual(at, ref_a[i].item())
+                # Verify Euler updates (including the final descent to zero) in float32.
+                if i:
+                    last_v, last_a = previous
+                    self.assertTrue(torch.equal(v[:,1:],last_v - (ref_v[i-1]-ref_v[i])*i))
+                    self.assertTrue(torch.equal(u,last_a - (ref_a[i-1]-ref_a[i])*i))
+                previous = v[:,1:].clone(),u.clone()
+                count += 1
+                return torch.full_like(v,i+1), torch.full_like(u,i+1)
+            with patch.object(sampler.Sequence,"forward",autospec=True,side_effect=forward):
+                v,u = sampler.sample(None, SimpleNamespace(fast_grouped_mm=False), torch.zeros(3,5120),
+                                     848,480,frames/fps,fps,8,42,torch.device("cpu"),session=session,first_frame=first)
+            self.assertEqual(count,8)
+            self.assertTrue(torch.equal(first,v[:,:1]))
+            self.assertTrue(torch.equal(v[:,1:],previous[0] - ref_v[7]*8))
+            self.assertTrue(torch.equal(u,previous[1] - ref_a[7]*8))
 
     def test_layout(self):
         g = 1 << 30
@@ -191,12 +253,12 @@ class Release(unittest.TestCase):
     def run_batch(self, frames, fps):
         box, out = self.path/f"inbox{frames}", self.path/f"out{frames}"
         initial = self.path/"jobs.json"
-        initial.write_text(json.dumps([dict(prompt="first",steps=6,first_frame="open.png"),
+        initial.write_text(json.dumps([dict(prompt="first",first_frame="open.png"),dict(prompt="first",steps=6),
                                        dict(prompt="text",steps=12),dict(prompt="text",steps=16)]))
         Image.new("RGB",(1664,936),"red").save(self.path/"open.png")
         (self.path/"Wan2.2_VAE.pth").touch()
         opts = ["run.py","--model","model","--jobs",str(initial),"--output",str(out),
-                "--dmd2","external","--aux",str(self.path),"--frames",str(frames),"--fps",str(fps),"--inbox",str(box)]
+                "--steps","8","--dmd2","external","--aux",str(self.path),"--frames",str(frames),"--fps",str(fps),"--inbox",str(box)]
         pipe = SimpleNamespace(watch=Mock())
         session = SimpleNamespace(pipe=pipe,close=Mock())
         calls = []
@@ -211,8 +273,8 @@ class Release(unittest.TestCase):
             if tail:
                 Image.new("RGB",(848,480),"blue").save(tail,format="PNG")
                 if len(calls)==2:
-                    (box/"001.json").write_text('[{"prompt":"extra","steps":6,"previous":true}]')
-                if len(calls)==5:
+                    (box/"001.json").write_text('[{"prompt":"extra","steps":8,"previous":true}]')
+                if len(calls)==6:
                     (box/"stop").touch()
             return b"mock"
         specs = [[] for i in range(41)]
@@ -259,11 +321,11 @@ class Release(unittest.TestCase):
             self.assertTrue(load.call_args.kwargs["rolling"])
             session.close.assert_called_once()
             self.assertEqual(encode.call_count,3)
-            self.assertEqual(calls,[(1,True,False,255),(6,True,False,255),(12,False,True,None),
-                                    (16,False,False,None),(6,True,False,0)])
+            self.assertEqual(calls,[(1,True,False,255),(8,True,False,255),(6,True,False,None),(12,False,True,None),
+                                    (16,False,False,None),(8,True,False,0)])
             self.assertFalse(hasattr(pipe,"dmd2"))
-            self.assertEqual(len(list(out.glob("*.mp4"))),4)
-            self.assertEqual(len(list(out.glob("*.last.png"))),4)
+            self.assertEqual(len(list(out.glob("*.mp4"))),5)
+            self.assertEqual(len(list(out.glob("*.last.png"))),5)
             self.assertEqual(len(list(box.glob("*.done"))),1)
 
     def test_memory(self):

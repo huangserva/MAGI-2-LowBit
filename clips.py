@@ -14,7 +14,8 @@ import time
 from PIL import Image
 
 MAX_CLIPS = 10
-STEPS = (6, 12, 16)
+DMD2_STEPS = (6, 8)
+STEPS = (*DMD2_STEPS, 12, 16)
 FRAMES = (65, 150, 186, 189)
 IMAGE_SIZES = ((848, 480), (1664, 936))
 
@@ -24,7 +25,7 @@ def add_options(parser):
     group.add_argument("--steps", type=int, choices=STEPS, help="未指定为 16，每条可单独指定")
     group.add_argument("--fps", type=float, choices=(12.5, 25), help="原生采样帧率，默认 12.5")
     group.add_argument("--frames", type=int, choices=FRAMES, help="12.5 fps 选 65 或 189 帧，25 fps 选 150 或 186 帧，整批固定")
-    group.add_argument("--dmd2", type=Path, help="6 步专用的外置 Alissonerdx g0042")
+    group.add_argument("--dmd2", type=Path, help="6、8 步专用的外置 Alissonerdx g0042")
     group.add_argument("--first-frame", type=Path, help="第一条的 PNG 首帧")
     group.add_argument("--chain", action="store_true", help="从第二条起使用上一条的无损末帧")
     group.add_argument("--inbox", type=Path, help="运行时追加清单的专用目录")
@@ -120,7 +121,7 @@ def read(path, args, default, offset=0):
             raise ValueError(f"第 {index+1} 条需要非空提示词和无符号 64 位种子")
         prompt.encode("utf-8")  # Reject lone JSON surrogates before calling the tokenizer.
         if type(steps) != int or steps not in STEPS:
-            raise ValueError(f"第 {index+1} 条步数只能是 6、12、16")
+            raise ValueError(f"第 {index+1} 条步数只能是 6、8、12、16")
         image = args.first_frame if index == 0 else None
         if "first_frame" in row:
             name = row["first_frame"]
@@ -137,12 +138,12 @@ def read(path, args, default, offset=0):
         if previous and (not index or image is not None):
             raise ValueError("第一段不能续接，续接时不能同时指定首帧")
         if steps == 12 and (previous or image is not None):
-            raise ValueError("12 步仅支持纯文生视频，首帧和续接请选择 6 或 16 步")
-        if steps == 6 and not args.dmd2:
-            raise ValueError("6 步需要 --dmd2 指向 Alissonerdx 新版 g0042 LoRA")
+            raise ValueError("12 步仅支持纯文生视频，首帧和续接请选择 6、8 或 16 步")
+        if steps in DMD2_STEPS and not args.dmd2:
+            raise ValueError(f"第 {index+1} 条的 {steps} 步需要 --dmd2 指向 Alissonerdx 新版 g0042 LoRA")
         jobs.append(Job(prompt, seed, steps, image, previous))
-    if not offset and args.dmd2 and not any(j.steps == 6 for j in jobs):
-        raise ValueError("--dmd2 仅用于含 6 步的启动清单")
+    if not offset and args.dmd2 and not any(j.steps in DMD2_STEPS for j in jobs):
+        raise ValueError("--dmd2 仅用于含 6 或 8 步的启动清单")
     return jobs
 
 

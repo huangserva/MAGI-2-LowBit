@@ -180,7 +180,7 @@ def render(args, root, available, monitor, decoders, finish):
 
     def sample(job, first, warm=False):
         steps = 1 if warm else job.steps
-        scope = fewsteps.bind(session.pipe, adapters) if job.steps == 6 else nullcontext()
+        scope = fewsteps.bind(session.pipe, adapters) if job.steps in clips.DMD2_STEPS else nullcontext()
         with scope:
             pair = sampler.sample(args.model, swap, states[job.prompt], 848, 480, seconds, args.fps, steps,
                                   37 if warm else job.seed, device, files=files, session=session,

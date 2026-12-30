@@ -39,6 +39,6 @@
 ## 可选的 2bit 采样与长片入口
 
 - 基于 Sand AI 的 MAGI-2 和上列 mesmerlord / ComfyUI-MAGI2Wrapper（4ce06d8）。`run.py`、`clips.py`、`extended.py`、`mux.py` 增加可选清单、运行中追加、12.5 fps 的 189 帧长片、25 fps 的 150 与 186 帧原生音画时轴和封装前 PNG 续接。用上游首帧采样逻辑及 [Wan-AI / Wan2.2 VAE](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B) 在 CPU 编码首帧。
-- `engine/dmd2.py`、`engine.patch`、`engine/hm_dense.py` 和 `engine/hm_q2.py` 在原 HmAI 投影上给第 2 至 37 层的 QKV、注意力输出及共享 MLP 的两个投影加 LoRA 旁路，沿用原 ConvRot 坐标变换，不改路由专家或原权重。[Alissonerdx 的 MAGI-2 DMD2 v3 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md) 是非商用半成品，适用 [MAGI Model Community License Agreement v1.0](LICENSE)。文件由作者提供，下载与校验信息见 README，未随本项目分发。
+- `engine/dmd2.py`、`engine.patch`、`engine/hm_dense.py` 和 `engine/hm_q2.py` 在 6 步和 8 步 Euler 采样时，在原 HmAI 投影上给第 2 至 37 层的 QKV、注意力输出及共享 MLP 的两个投影加 LoRA 旁路，沿用原 ConvRot 坐标变换，不改路由专家或原权重。[Alissonerdx 的 MAGI-2 DMD2 v3 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md) 是非商用半成品，适用 [MAGI Model Community License Agreement v1.0](LICENSE)。文件由作者提供，下载与校验信息见 README，未随本项目分发。
 - `engine/fewsteps.py` 参照 [hibalos 的阻尼 AB2 公式](https://github.com/hibalos/magi2-single-gpu-bench/blob/main/patches/magi2_damped_ab2.py) 独立实现 12 步积分器。见[原项目许可说明](https://github.com/hibalos/magi2-single-gpu-bench/blob/main/LICENSE)，采样补丁适用 MAGI 社区许可。未引入第三方采样补丁源码、QTIP 官方 GPL 代码或 tela 的 BUSL 代码。
 - `engine/loader4090.py`、`engine/ssd_down.py` 与 `engine/watch4090.py` 在本项目原有装载器上实现长片双槽预取、逐块核验与分开计量。`engine/hm_attention.py` 对 189 帧和 25 fps 强制检查外部 SageAttention 扩展。上列作者、版权和许可证声明继续适用。

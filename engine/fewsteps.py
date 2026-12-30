@@ -1,4 +1,4 @@
-"""MAGI-2 6 步外置适配器和按 hibalos 公式实现的 12 步阻尼 AB2。见 CHANGES.md。"""
+"""MAGI-2 6、8 步外置适配器和按 hibalos 公式实现的 12 步阻尼 AB2。见 CHANGES.md。"""
 from contextlib import contextmanager
 
 import torch
