@@ -271,11 +271,12 @@ class Release(unittest.TestCase):
                 "--steps","8","--dmd2","external","--aux",str(self.path),"--frames",str(frames),"--fps",str(fps),"--inbox",str(box)]
         pipe = SimpleNamespace(watch=Mock())
         session = SimpleNamespace(pipe=pipe,close=Mock())
-        calls = []
+        calls, seeds = [], []
         def sample(*params,first_frame,multistep,**kwargs):
+            seeds.append(params[8])
             self.assertEqual(params[5:7], (frames/fps, fps))
             calls.append((params[7],hasattr(pipe,"dmd2"),multistep,
-                          None if first_frame is None else first_frame.item()))
+                          None if first_frame is None else first_frame[0,0,0,0].item()))
             return first_frame, None
         def finish(*_,count,tail=None,**geometry):
             self.assertEqual(count,frames)
@@ -285,6 +286,10 @@ class Release(unittest.TestCase):
                 if len(calls)==2:
                     (box/"001.json").write_text('[{"prompt":"extra","steps":8,"previous":true}]')
                 if len(calls)==6:
+                    # The inbox copy is re-encoded under a new name.
+                    Image.new("RGB",(848,480),"blue").save(box/"copy.png",compress_level=1)
+                    (box/"002.json").write_text('[{"prompt":"extra","steps":8,"first_frame":"copy.png"}]')
+                if len(calls)==7:
                     (box/"stop").touch()
             return b"mock"
         specs = [[] for i in range(41)]
@@ -314,7 +319,7 @@ class Release(unittest.TestCase):
             stub(extended.hm_attention,"_state",new={})
             stub(extended.hm_attention,"_sage")
             stub(extended.hm_attention,"_check")
-            stub(extended,"encode_image",side_effect=lambda im,aux:torch.tensor([[im.getpixel((0,0))[0]]]))
+            stub(extended,"encode_image",side_effect=lambda im,aux:torch.full((48,1,30,53),float(im.getpixel((0,0))[0])))
             encode = stub(extended.text,"encode_text",return_value=torch.zeros(3,5120))
             stub(dmd2,"transfer")
             stub(run,"decoders",return_value=())
@@ -332,11 +337,55 @@ class Release(unittest.TestCase):
             session.close.assert_called_once()
             self.assertEqual(encode.call_count,3)
             self.assertEqual(calls,[(1,True,False,255),(8,True,False,255),(6,True,False,None),(12,False,True,None),
-                                    (16,False,False,None),(8,True,False,0)])
+                                    (16,False,False,None),(8,True,False,0),(8,True,False,0)])
+            self.assertEqual(seeds,[37,42,42,42,42,43,44])
+            audits = [json.loads(row) for row in (out/"seed-audit.jsonl").read_text().splitlines()]
+            self.assertEqual([a["effective"] for a in audits], seeds[1:])
+            self.assertEqual(audits[-1]["sources"][-1],dict(clip=5,seed=43))
+            self.assertFalse(audits[-1]["previous"])
+            self.assertEqual(audits[-1]["first_rgb_sha256"],audits[-2]["tail_rgb_sha256"])
+            self.assertTrue((out/"q2-06-44-s8.mp4").exists())
             self.assertFalse(hasattr(pipe,"dmd2"))
-            self.assertEqual(len(list(out.glob("*.mp4"))),5)
-            self.assertEqual(len(list(out.glob("*.last.png"))),5)
-            self.assertEqual(len(list(box.glob("*.done"))),1)
+            self.assertEqual(len(list(out.glob("*.mp4"))),6)
+            self.assertEqual(len(list(out.glob("*.last.png"))),6)
+            self.assertEqual(len(list(box.glob("*.done"))),2)
+
+    def test_chain_seed(self):
+        path = self.path/"jobs.json"
+        path.write_text('[{"seed":42},{"seed":42},{"seed":12},{}]')
+        opt = args("--chain","--force-same-seed")
+        self.assertTrue(clips.configure(opt))
+        root, manual, distinct, default = clips.read(path,opt,"test")
+        self.assertEqual(clips.continuation_seed(root,[],False),(42,"independent"))
+        self.assertEqual(clips.continuation_seed(distinct,[(1,42)],False),(12,"explicit"))
+        self.assertEqual(clips.continuation_seed(default,[(1,99)],False),(100,"derived"))
+        self.assertEqual(clips.continuation_seed(default,[(1,0),(2,2**64-1)],False),(1,"derived"))
+        first = sampler._noise((48,17,30,53),42,"base_video","cpu")[:, -1:]
+        for force, expected in ((False,43),(True,42)):
+            with contextlib.redirect_stderr(io.StringIO()) as msg:
+                chosen, rec = extended.seed_decision(manual,first,17,[(1,42)],force,2)
+            self.assertIn("与首图来源相同",msg.getvalue())
+            self.assertIn("--force-same-seed",msg.getvalue())
+            self.assertEqual(chosen.seed,expected)
+            self.assertEqual(rec["effective"],expected)
+            self.assertAlmostEqual(rec["correlation_requested"],1)
+            self.assertEqual(abs(rec["correlation_effective"]) >= .05,force)
+            self.assertEqual(manual.seed,42)
+
+    def test_external_seed_warning(self):
+        job = clips.Job("text",42,8,Path("open.png"),False)
+        state = torch.get_rng_state()
+        for frames,fps in ((65,12.5),(134,25),(150,25),(186,25),(189,12.5)):
+            t = sampler.lengths(frames/fps,fps)[0]
+            first = -sampler._noise((48,t,30,53),42,"base_video","cpu")[:, -1:]
+            with contextlib.redirect_stderr(io.StringIO()) as msg:
+                chosen, rec = extended.seed_decision(job,first,t,[],False,1)
+            self.assertIn("建议换种子",msg.getvalue())
+            self.assertEqual(chosen,job)
+            self.assertAlmostEqual(rec["correlation_effective"],-1)
+            self.assertLess(abs(extended.tail_correlation(first,t,43)),.05)
+            self.assertIsNone(extended.tail_correlation(torch.zeros_like(first),t,42))
+        self.assertTrue(torch.equal(torch.get_rng_state(),state))
 
     def test_memory(self):
         with self.assertRaisesRegex(MemoryError,"93 GiB"):

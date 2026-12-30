@@ -1,6 +1,10 @@
 """Q2 opt-in renderer. The published 16-step entry point stays in run.py."""
 from contextlib import nullcontext
+from dataclasses import replace
 import gc
+import hashlib
+import json
+import sys
 import math
 import threading
 import time
@@ -47,6 +51,46 @@ def encode_image(image, aux):
     if latent.shape != (48, 1, 30, 53) or latent.dtype != torch.float32 or not latent.isfinite().all():
         raise ValueError("首帧潜变量形状、精度或数值异常")
     return latent
+
+
+# Measured on a small number of continuations. This is a warning, not a classifier.
+CORRELATION_LIMIT = 0.05
+
+
+def pixel_hash(image):
+    return hashlib.sha256(image.tobytes()).hexdigest()
+
+
+def tail_correlation(first, t, seed):
+    """Pearson r over all 48×30×53 entries, using the sampler's private CPU generator."""
+    # Draw the full grid: each channel's tail starts at a different offset for each t.
+    noise = sampler._noise((48, t, 30, 53), seed, "base_video", torch.device("cpu"))
+    x = first[:, 0].flatten().double()
+    y = noise[:, -1].flatten().double()
+    x -= x.mean()
+    y -= y.mean()
+    scale = x.norm() * y.norm()
+    return float(x.dot(y) / scale) if scale else None
+
+
+def seed_decision(job, first, t, sources, force, index):
+    seed, rule = clips.continuation_seed(job, sources, force)
+    before = after = None
+    if first is not None:
+        before = tail_correlation(first, t, job.seed)
+        after = before if seed == job.seed else tail_correlation(first, t, seed)
+    if (force or job.explicit_seed) and any(s == job.seed for _, s in sources):
+        action = "按 --force-same-seed 照用" if force else f"已改用 {seed}，可用 --force-same-seed 照用原值"
+        print(f"警告：第 {index} 段种子 {job.seed} 与首图来源相同，尾格噪声可能与首图相关，"
+              f"导致片尾回跳、过饱和。{action}。", file=sys.stderr, flush=True)
+    if after is not None and abs(after) >= CORRELATION_LIMIT:
+        print(f"警告：第 {index} 段首图与尾格噪声相关系数 {after:.5f}，"
+              f"有片尾回跳、过饱和风险。当前种子 {seed}，建议换种子。", file=sys.stderr, flush=True)
+    return replace(job, seed=seed), dict(
+        clip=index, requested=job.seed, explicit=job.explicit_seed, effective=seed,
+        rule=rule, force=force, sources=[dict(clip=i, seed=s) for i, s in sources],
+        latent_frames=t, correlation_requested=before, correlation_effective=after,
+        correlation_threshold=CORRELATION_LIMIT)
 
 
 def tokenizer(aux):
@@ -147,10 +191,14 @@ def render(args, root, available, monitor, decoders, finish):
         args.inbox_identity = clips.open_inbox(args.inbox)
     states = {}
     firsts = {}
+    image_hashes = {}
+    tails = {}
 
     def encode(jobs):
         firsts.clear()
+        image_hashes.clear()
         for path, image in images.items():
+            image_hashes[path] = pixel_hash(image)
             firsts[path] = encode_image(image, args.aux)
         images.clear()
         for job in jobs:
@@ -203,8 +251,16 @@ def render(args, root, available, monitor, decoders, finish):
             if jobs is not initial:
                 encode(jobs)
             for job in jobs:
-                first = encode_image(clips.image_rgb(previous), args.aux) if job.previous else firsts.get(job.first)
                 i += 1
+                if job.previous:
+                    first = encode_image(previous, args.aux)
+                    source = pixel_hash(previous)
+                else:
+                    first = firsts.get(job.first)
+                    source = image_hashes.get(job.first)
+                job, audit = seed_decision(job, first, t, tails.get(source, ()), args.force_same_seed, i)
+                audit.update(first_rgb_sha256=source, previous=job.previous, frames=args.frames, fps=args.fps)
+                print("SEED", json.dumps(audit), flush=True)
                 name = args.output / f"q2-{i:02d}-{job.seed}-s{job.steps}.mp4"
                 tail = name.with_suffix(".last.png")
                 torch.cuda.reset_peak_memory_stats(device)
@@ -218,12 +274,18 @@ def render(args, root, available, monitor, decoders, finish):
                     del latents
                     tmp.write_bytes(payload)
                     del payload
+                    previous = clips.image_rgb(part)
                     part.replace(tail)
                     tmp.replace(name)
                 finally:
                     tmp.unlink(missing_ok=True)
                     part.unlink(missing_ok=True)
-                previous = tail
+                # Retain the exact decoded pixels, even if a consumer moves the PNG.
+                key = pixel_hash(previous)
+                tails.setdefault(key, []).append((i, job.seed))
+                audit.update(output=name.name, tail_rgb_sha256=key)
+                with (args.output / "seed-audit.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(json.dumps(audit, allow_nan=False) + "\n")
                 session.pipe.watch.report(f"muxed-{i}", start, process_usage(), name.with_suffix(".json"),
                                           rolling=long)
                 print(name, "CLIP_SEC", time.perf_counter()-wall, "peak_GiB",

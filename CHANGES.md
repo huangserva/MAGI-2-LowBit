@@ -26,6 +26,9 @@
 
 ## 2bit 推理引擎
 
+- 续接时识别同批无损尾图。未填种子或重复来源种子时，从最近来源种子加一开始选取不同值。手填重复值会提示，可用 `--force-same-seed` 复现原行为。外部首图仅做相关性提醒。新增 `seed-audit.jsonl`，不改变原 16 步入口或模型文件。
+- 在 65 帧炒面试验中，同种续接末 8 帧出现回跳和过饱和，手动换种后未复现。自动选择种子和相关性提醒已做 CPU 测试，尚未用修订版在显卡上重新出片。该对照未比较旧权重，无法归因于某个量化版本。
+
 - 基于 MAGI-2。使用同一份 QTIP 2bit 权重，默认使用 `fast`，保留 `legacy` 和 `bf16` 两档。`run.py` 增加 `--engine` 及耗时、显存记录，`engine.patch` 修改层分派和步计时精度。原 NOTICE 末尾增加本次来源说明。
 - 改编 Hearmeman24 / HmAI 75fc074 和 mesmerlord 4ce06d8 的实现（MAGI Model Community License v1.0，非商用）。`engine/hm_q2.py` 以按行解码替换原 INT4 专家入口，提供 INT8 重标定与 BF16 两档。`hm_kernels.py` 修改两趟专家计算、旋转、舍入与累加，保留 HmAI 引用的 FlashInfer sm120_d512 布局署名（Apache-2.0）。`hm_dense.py` 接入稠密层及残差投影。
 - `hm_attention.py` 适配外置 SageAttention 2++（SageAttention team，Apache-2.0），检查 sm_89 和数值，未安装、显卡架构不匹配或自检失败时改用原注意力。在正式计算中遇到可恢复异常时，丢弃该步中间结果，从同一音视频潜变量重算整个采样步。用户自行编译。项目没有打包其源码或二进制。见[第三方许可](THIRD_PARTY_LICENSES.md)。

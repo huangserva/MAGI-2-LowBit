@@ -28,6 +28,8 @@ def add_options(parser):
     group.add_argument("--dmd2", type=Path, help="6、8 步专用的外置 Alissonerdx g0042")
     group.add_argument("--first-frame", type=Path, help="第一条的 PNG 首帧")
     group.add_argument("--chain", action="store_true", help="从第二条起使用上一条的无损末帧")
+    group.add_argument("--force-same-seed", action="store_true",
+                       help="续接也照用清单种子（未填为 42），可能导致片尾回跳和过饱和")
     group.add_argument("--inbox", type=Path, help="运行时追加清单的专用目录")
     group.add_argument("--idle-seconds", type=int, help="队列耗尽后等候秒数，默认 30")
 
@@ -66,7 +68,7 @@ def read_regular(path, limit):
 
 
 def configure(args):
-    if not args.chain and all(x is None for x in (
+    if not args.force_same_seed and not args.chain and all(x is None for x in (
             args.fps, args.steps, args.frames, args.dmd2, args.first_frame, args.inbox, args.idle_seconds)):
         return False
     if args.engine != "fast":
@@ -99,6 +101,22 @@ class Job:
     steps: int
     first: Path | None
     previous: bool
+    explicit_seed: bool = False
+
+
+def continuation_seed(job, sources, force):
+    """Sources are (clip number, effective seed) pairs with identical tail pixels."""
+    if not sources:
+        return job.seed, "independent"
+    used = {seed for _, seed in sources}
+    if force:
+        return job.seed, "forced"
+    if job.explicit_seed and job.seed not in used:
+        return job.seed, "explicit"
+    seed = sources[-1][1]
+    while seed in used:
+        seed = (seed + 1) % (1 << 64)
+    return seed, "derived"
 
 
 def read(path, args, default, offset=0):
@@ -141,7 +159,7 @@ def read(path, args, default, offset=0):
             raise ValueError("12 步仅支持纯文生视频，首帧和续接请选择 6、8 或 16 步")
         if steps in DMD2_STEPS and not args.dmd2:
             raise ValueError(f"第 {index+1} 条的 {steps} 步需要 --dmd2 指向 Alissonerdx 新版 g0042 LoRA")
-        jobs.append(Job(prompt, seed, steps, image, previous))
+        jobs.append(Job(prompt, seed, steps, image, previous, "seed" in row))
     if not offset and args.dmd2 and not any(j.steps in DMD2_STEPS for j in jobs):
         raise ValueError("--dmd2 仅用于含 6 或 8 步的启动清单")
     return jobs
