@@ -1,38 +1,62 @@
-# MAGI-2 低比特版，基于 MAGI-2 / Low-bit builds based on MAGI-2
+# MAGI-2 低比特版 / Low-bit builds based on MAGI-2
 
-[![2bit 成片，点开看有声版](assets/nightmarket-q2.gif)](assets/nightmarket-q2.mp4)
+**这次我把 MAGI-2 的 2bit 权重重新压了一遍。你看锅里的面条，之前一颠锅就鼓成了一个球，这次能看清师傅拿着筷子在锅里翻面了。**
 
-**把 965 GB 的 MAGI-2 主模型压到 135 GB，一张 48 GB 显存的 4090 加 128 GB 内存就能出片，旧版实测一次装载连出三条。** / MAGI-2 main weights reduced from 965 GB to 135 GB, running on one 48 GB RTX 4090 with 128 GB RAM.
+原来 965 GB 的主模型，压完约 135 GB。我用的是一张 48 GB 显存的 RTX 4090，电脑内存 128 GB。
 
-**[▶ 播放旧权重 2bit 样片（MP4，有声，5.20 秒）](assets/nightmarket-q2.mp4)**　·　AI 生成，非官方实验 / Unofficial, AI-generated sample
+**下面这条 5.2 秒的炒面视频，从开始生成到写完文件，8 步用了 94.81 秒。**
 
-**仅限非商用，免费再分发。Non-commercial use only.** 下载或使用协议所涉材料即受 [MAGI Model Community License v1.0](LICENSE) 全文约束，包括第 III、IV、V.2、VI、VII 条及附件 1 的可接受使用政策、免责和责任限制。未经专项书面授权不得用模型或输出训练其他模型，非商用 MAGI 权重衍生例外见第 V.2 条。营利机构内部使用、引流变现和免费对外托管推理也须单独取得书面授权。下游接收者须遵守同等限制。详见[改动、来源与分发条件](CHANGES.md)及 [NOTICE](NOTICE)。
+I requantized MAGI-2 to 2 bits, bringing the main weights down to 135 GB. In this test, the noodles no longer balloon into a ball when the chef tosses them. On one RTX 4090 with 48 GB of VRAM and 128 GB of system RAM, the 5.2-second clip took 94.81 seconds from sampling to MP4 at eight steps with the external DMD2 adapter.
 
-![同帧对照。左列 4bit，中列 2bit，右列 1bit。各行依次为第 0、14、20、30、46、62 帧](assets/nightmarket-4-2-1.jpg)
+[![夜市炒面，新权重 8 步，点开看有声版](assets/nightmarket-q2.gif)](assets/nightmarket-q2-s8.mp4)
 
-## 新权重与 8 步采样
+[夜市炒面，有声版](assets/nightmarket-q2-s8.mp4) · 新 2bit 权重，8 步，外置 DMD2 v3 g0042 补丁，848×480，12.5 fps，AI 生成，非官方实验。
 
-本版重新压制了 36 个路由专家层的 2bit 权重，并按行重新拟合 304 组非专家 INT4 投影。网络结构和分片大小不变，41 个分片中有 40 个内容更新。具体改动和来源见 [CHANGES.md](CHANGES.md)。本页已有样片和长片速度数据来自旧权重及试验引擎。相同种子下，新权重的画面和声音可能变化。
+![同一帧的炒面对比，上一排是旧权重，下一排是新权重，两版均为 8 步](assets/nightmarket-q2-s8-compare.jpg)
 
-默认仍是 16 步。6 步与 8 步共用 Alissonerdx 的外置 DMD2 v3 g0042 补丁，包内不含补丁。请从[原作者仓库](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)单独取得，仅限非商用。见下方[使用方法与校验值](#可选的少步数长片与首帧续接)。12 步和 16 步无需补丁。
+上面是旧权重，下面是新权重。两条都用[同一段提示词](nightmarket.txt)、种子 42 和 8 步。中间一列是 2.56 秒，锅里的区别最明显。
+
+## 用新权重，做一条 5.2 秒的视频要多久？
+
+我用上面这台机器跑了同一道炒面题。下面只算开始生成到写完 MP4 的时间。第一次从机械硬盘读取并校验模型，另外用了约 688 秒。要是一次出好几条，模型只用装一次。
+
+| 步数 / Steps | 从开始采样到写完 MP4 / Sampling to MP4 | 需另下补丁 / External adapter required |
+| --- | ---: | --- |
+| 6 步 | 71.77 s | 要 / Yes |
+| 8 步 | 94.81 s | 要 / Yes |
+| 16 步（默认 / Default） | 182.77 s | 不用 / No |
+
+**如果你想先看效果，可以用 6 步。如果画面里动作多，可以先试试 8 步。**
+
+这两档用的是 Alissonerdx 的外置补丁，模型包里没有。请到[原作者仓库](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)单独下载。下文有[用法和校验值](#可选的少步数长片与首帧续接)。
+
+这组用的是 `fast` 档，锁定了 86 GiB 内存。普通 24 GB 显存的 4090 没测过。
+
+还有一个不用补丁的 12 步选项，我还没用这套新权重实测过 12 步。
 
 ## 版本 / Versions
 
-| 版本 | 主模型大小 | 状态 | 下载 |
+| 版本 | 主模型大小 | 进展 | 下载 |
 | --- | --- | --- | --- |
 | **2bit** | 134.78 GB | 重新压制 / Requantized | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files) · [Hugging Face](https://huggingface.co/huangserva/MAGI-2-Q2) |
-| 1bit + 2bit 混合 | 118.67 GB | 实验中，出过一条正常短片 / Experimental | 未提供 / Not available |
-| 1bit | 约 77 GB | 旧版整条花屏，正在改压法 / In progress | 未提供 / Not available |
+| 1.5bit | 约 92 GB | 实验版 / Experimental | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) |
+| 1bit | 约 77 GB | 还在做 / In progress | 暂未发布 |
 
-本页下面的安装、命令和实测都是 2bit 版的。1bit 的进展和文件以后放在 [1bit/](1bit/README.md)。
+下文的安装方法、命令和用时都针对 2bit 版。除了主模型，你还要准备[文本编码器和音视频解码器](#安装和-cpu-核对)。
 
-左到右依次为 4bit、2bit、1bit。三版使用[同一提示词](nightmarket.txt)和种子 42，行号按第 0、14、20、30、46、62 帧取样。**2bit 能出片，但颠锅时面条会鼓成球**，厨师从画面偏右移到正中，外观和构图也变了。1bit 从头到尾只剩彩色斑纹，未提供权重。
+**仅限非商用，免费再分发。Non-commercial use only.** 下载或使用协议所涉材料即受 [MAGI Model Community License v1.0](LICENSE) 全文约束，包括第 III、IV、V.2、VI、VII 条及附件 1 的可接受使用政策、免责和责任限制。未经专项书面授权不得用模型或输出训练其他模型，非商用 MAGI 权重衍生例外见第 V.2 条。营利机构内部使用、引流变现和免费对外托管推理也须单独取得书面授权。下游接收者须遵守同等限制。详见[改动、来源与分发条件](CHANGES.md)及 [NOTICE](NOTICE)。
 
 > **Terms for all recipients.** The [full license](LICENSE), including Sections III–VII, Annex 1, disclaimers and limitations of liability, binds recipients. No commercial use of the model or outputs, including for-profit evaluation or free hosted inference, without a separate written license. No training or improving other AI models with the model or outputs without specific prior written authorization. The Section V.2 exception covers non-commercial MAGI-2 weight-based derivatives. Keep the same restrictions and notices when redistributing.
 
-## 旧权重实测，一条 5.2 秒的视频要跑多久？
+## 旧权重实测
 
-**同样一条 2bit 视频，以前要等 7 分钟左右，现在差不多 3 分钟就能出片。**
+下面这张是以前做的对比，中间一列用的是[旧的 2bit 权重](assets/nightmarket-q2.mp4)。最右边是早期 1bit 试验，当时整条都是彩色斑纹。
+
+![同帧对照。左列 4bit，中列 2bit，右列 1bit。各行依次为第 0、14、20、30、46、62 帧](assets/nightmarket-4-2-1.jpg)
+
+从左到右依次是 4bit、旧 2bit 和早期 1bit。三条都用同一段炒面提示词和种子 42。
+
+### 同样用旧权重，换引擎能快多少？
 
 我用一张 48 GB 显存的 RTX 4090 跑了夜市炒面、人脸近景说中文和中英文招牌。三条都是 848×480、65 帧（5.2 秒），每条跑满 16 步，种子都用 42。
 
@@ -41,17 +65,19 @@
 | 旧版 `legacy` | 夜市炒面约 25.5 秒 | 每条约 414 秒 |
 | 默认档 `fast`，INT8 专家 + SageAttention 2++ | 三题共 48 步，平均 10.9 秒，最慢 11.0 秒 | 每条约 178 秒 |
 
-这三条视频的出片速度约为旧版的 **2.3 倍**，不含装载和预热。用机械硬盘装载、校验模型还要约 745 秒。你要是想连出几条，用下面的批量命令，模型只用装一次。
+旧权重下，`fast` 的出片速度约为 `legacy` 的 2.3 倍，不含装载和预热。用机械硬盘装载、校验模型还要约 745 秒。你要是想连出几条，用下面的批量命令，模型只用装一次。
 
-这次 PyTorch 峰值显存占了 43.2 GiB，启动前系统可用内存至少要有 97 GiB。普通 24 GB 显存的 4090 没测过。
+这次 PyTorch 峰值显存占了 43.2 GiB，启动前系统可用内存至少要有 97 GiB。
 
-`fast` 用了 HmAI 的 INT8 专家计算和 SageAttention 的近似算法，画面不会和旧版逐像素一样。比如同样的提示词和种子，旧版里有两个人骑车从招牌前经过，新版里只有一个。视频、声音和文字都会经过近似计算，台词和口型也可能变。
+`fast` 用了 HmAI 的 INT8 专家计算和 SageAttention 的近似算法，画面也会有变化。比如同样的提示词和种子，用 `legacy` 有两个人骑车从招牌前经过，换成 `fast` 只有一个。视频、声音和文字都会经过近似计算，台词和口型也可能变。
 
 **65 帧不装 SageAttention 也能跑，但会慢一些。** 程序会提示一次，自动换回标准注意力，专家仍用 INT8。这个组合只测过单层，还没测过整片。
 
 想跑到每步 10.9 秒左右，请按下面的说明编译安装 SageAttention。想用跑过整片的旧版，加上 `--engine legacy` 就可以。
 
 ## 已经下过模型，怎么更新？
+
+这次重新压了 36 层路由专家的 2bit 权重，还重新拟合了 304 组非专家 INT4 投影。网络结构没变，具体改动和来源见 [CHANGES.md](CHANGES.md)。用同一段提示词和种子，画面和声音也可能跟以前不一样。
 
 **请把新版模型快照和配套代码放在新目录，保留原目录。** 仅更新推理代码不会改变原有权重。新版第 2 至 41 片均已更新，不能靠文件名和大小区分版本。不要混用旧分片、校验文件或旧版 `reference.json`。
 
@@ -67,7 +93,7 @@
 | 双人打斗 | 踢腿、格挡和闪躲都能看清。快速踢腿时脚和前臂交叠发糊，4bit 也有拖影。 |
 | [中英文招牌](assets/shop-signs-q2.mp4) | 两版的大字“和平饭店”和“BLUE CAFE”都对，门上小字看不清。提示词只要求一名骑车人，2bit 多出一人，4bit 为一人。 |
 | 四人同框 | 人数和站位正确，三名男子长得很像，挥手时手指发糊。 |
-| 夜市炒面 · 种子 42 和 43 | 两次颠锅时面条都整团拱起，很少散开。原始对照见页首。 |
+| 夜市炒面 · 种子 42 和 43 | 两次颠锅时面条都整团拱起，很少散开。原始对照见上面的三档对比图。 |
 
 这些结果只描述本次样片，不能据此估计成功率或把差异全部归因于量化。另一次实验用三个片段首帧衔接，拼成 14.72 秒打戏。该实验用了单独修改的推理程序。本版的续接用法见下方「可选的少步数、长片与首帧续接」。
 
@@ -143,7 +169,7 @@ bash render.sh --model "$MODEL"
 
 原命令保持 16 步、65 帧、种子 42。下面的新参数仅供 2bit 的 `fast` 引擎使用。整批共用 `--frames` 和 `--fps`，默认 12.5 fps，画面 848×480，声音 44.1 kHz 双声道。
 
-| 步数 | 算法 | 首帧和续接 |
+| 步数 / Steps | 算法 / Sampler | 首帧和续接 / First frame and continuation |
 | --- | --- | --- |
 | `--steps 16` | 原 Euler，无需 LoRA | 支持 |
 | `--steps 12` | 阻尼 AB2，无需训练或 LoRA | 仅纯文生视频 |
@@ -165,7 +191,7 @@ bash render.sh --model "$MODEL"
 
 189 帧和两个 25 fps 档均要求将模型放在支持 Linux `O_DIRECT` 的本地固态盘，并按下节安装 sm_89 的 SageAttention 2++。首次装载校验全部分片，之后按步预取 16 个专家下行投影并重新核对 SHA-256。日志 `SSD_STEP` 记录实际读取字节、读取含校验时间和等待时间。新增入口会在装载前为工作区和至少 1.5 GiB 显存余量做预算，运行期间系统可用内存低于 5.2 GiB 会退出。
 
-**实测范围。** 下表为整理前的 6 步试验，只用过一台 48 GB 显存的 RTX 4090。每条从开始采样计到 MP4 写完，不含装载校验、首帧和文本编码、预热。整卡约每 50 毫秒采样，可能漏掉瞬时峰值。
+**旧权重的长片用时。** 下表用旧权重和试验版引擎跑了 6 步，只用过一台 48 GB 显存的 RTX 4090。每条从开始采样计到 MP4 写完，不含装载校验、首帧和文本编码、预热。整卡约每 50 毫秒采样，可能漏掉瞬时峰值。
 
 | 帧数 / 帧率 | 条数 | 每条平均用时 | 每步用时 | 整卡实测最高值 |
 | --- | ---: | ---: | ---: | ---: |
@@ -175,7 +201,7 @@ bash render.sh --model "$MODEL"
 
 189 帧两轮装载校验约 120 至 183 秒，预热约 48 至 51 秒。25 fps 两次有效装载约 122 和 227 秒。**25 fps 的 12 步尚未验证。** 快动作会糊，续接可能出现色调变重、纹理丢失。一次 25 fps 试验中，掀翻的桌子在片尾自行复原。建议检查尾部再决定续接位置。
 
-**6 步和 8 步同题实测。** 另一组动作片段使用同一台机器和试验版引擎，848×480、25 fps，种子 42。同段固定首帧、提示词、2bit 权重和 v3 g0042 强度 1.0。六条各跑一次，两档从采样到落盘分别合计 925.41 秒和 1213.01 秒，8 步多用约 31%。表内其余帧数只用于实验，当前命令在 25 fps 下只接受 150 或 186 帧。
+**旧权重的 6 步和 8 步对比。** 另一组动作片段使用同一台机器和试验版引擎，848×480、25 fps，种子 42。同段固定首帧、提示词、2bit 权重和 v3 g0042 强度 1.0。六条各跑一次，两档从采样到落盘分别合计 925.41 秒和 1213.01 秒，8 步多用约 31%。表内其余帧数只用于实验，当前命令在 25 fps 下只接受 150 或 186 帧。
 
 | 片段 | 帧数 | 时长（秒） | 6 步用时（秒） | 8 步用时（秒） |
 | --- | ---: | ---: | ---: | ---: |
@@ -186,7 +212,6 @@ bash render.sh --model "$MODEL"
 | 5 | 138 | 5.52 | 168.90 | 222.54 |
 | 6 | 94 | 3.76 | 109.01 | 142.73 |
 
-重新压制的权重在同一台机器上实测了 65 帧、12.5 fps、86 GiB 锁页内存的 fast 档。夜市炒面单次从采样到写完文件，6、8、16 步分别为 71.77、94.81、182.77 秒，不含装载和预热。该布局的 12 步仍待真机验证。另在 82 GiB 锁页、按步读盘的布局中实测了 65 帧、8 步自动换种。接上一段和从磁盘读取尾图两次都从 42 换到 43，末 8 帧未见回跳或过饱和。见[回归记录](REGRESSION.md)。
 
 ### 先检查，再运行
 
@@ -212,14 +237,27 @@ bash render.sh "${opts[@]}" --inbox inbox --idle-seconds 120
 
 也可以用 `--first-frame open.png` 指定第一条的首图，用 `--chain` 让后续所有片段续接。不要与同一条的首图字段重复指定。新增入口在每条 MP4 旁保留封装前的 RGB 末帧 `.last.png` 和审计记录 `.json`。续接时把这张无损 PNG 编码为下一段的首帧条件，每步固定该潜变量。各段分别输出，声音独立生成。
 
-### 续接时如何选种子
+### 接着上一段拍，为什么要换种子？
 
-同长度续接时，上一段的末帧可能与新一段的尾格噪声相关。在一组 65 帧的炒面试验中，42 接 42 的最后 8 帧出现动作回跳和过饱和。8 步和不挂补丁的 16 步都能复现。改为 42 接 43 或 43 接 42 后，这组试验没有出现同类异常。换种子也会改变动作和声音，请检查接缝和片尾。
+**要接着上一段拍，你在清单里写上 `"previous": true`，种子留空就行，程序会自动换一个。**
+
+我试过让师傅炒完面，再把面盛到碗里。前后两段都用 42，碗都端起来了，最后 8 帧又跳回去挑面，颜色也一下子变得很重。上一段的最后一帧拿来做下一段的开头，再用同一个种子，两段里相同位置的随机噪声可能把动作带回去。
+
+换成 42 接 43，这次师傅就把碗递过来了。用新权重跑 65 帧、8 步，我试了同一批接着拍，也试了另开一次读取上一段的 `.last.png`，程序两次都从 42 换到了 43。换种子也会改变动作和声音，剪之前还是要看一下接缝和片尾。
+
+如果你自己填的种子和同一条续接链里用过的重复了，程序会提醒你并换掉。想照原样重跑，可以在上面的命令里加 `--force-same-seed`。实际用了哪个种子，看片名和 `seed-audit.jsonl` 就知道了。独立文生视频不受影响。
+
+<details>
+<summary>怎么判断要不要换种子？</summary>
 
 - 同批使用 `previous`、`--chain` 或与本批已完成片段末帧 RGB 字节相同的 PNG，省略种子时，从最近来源的实际种子加一开始，跳过整条续接链用过的种子。上例第二段通常会用 43。手填祖先用过的种子也会提醒并改号。
 - 所有首图在正式采样前都做同样的 CPU 检查，包括新进程从磁盘读回的 `.last.png`。计算首图潜变量与每一格初始噪声的皮尔逊相关系数。最大绝对值达到 0.025 时会提醒，按无符号 64 位逐一递增，跳过链中已用种子，至多检查 16 个替代种子。仍找不到低相关值时终止。手填和省略种子都执行这条规则。未匹配到同批来源的外图默认从 42 或手填值开始。
 - 每格有 76320 个数。独立高斯噪声下相关系数标准差约 0.00362。用一张真实尾图对照 200 个其他种子，每个扫 48 格，最大绝对值为 0.014。同种子、同长度的两张尾图分别达到 0.186 和 0.111。0.025 约为 6.9 倍标准差，用于识别相关噪声，不能据此预测成片是否一定会回跳。
 - 需要照用清单种子时，在多段入口加 `--force-same-seed`，仍会提醒，未填值照用 42。此开关不能单独传。`--plan` 只列请求值。正式运行在 `seed-audit.jsonl` 记录请求和实际种子、同批来源与祖先种子、换种规则、换种前后相关系数峰值及格号。输出文件名用实际种子。独立文生任务不换种。
+
+这两次自动换种试验用了 82 GiB 锁页内存，按步从固态盘读入部分权重。详见[回归记录](REGRESSION.md)。
+
+</details>
 
 ### 运行中追加
 
@@ -315,9 +353,9 @@ python -I quant/pack.py --bf16 bf16 --int4 int4 --output rebuilt
 
 ## English
 
-This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The sample videos and long-clip timings use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. Work on 1-bit and mixed builds is tracked in [1bit/](1bit/README.md). The complete 2-bit weights are on both ModelScope and Hugging Face. Pin a single repository revision for all downloads and retries, use a new directory and verify the entire snapshot against its SHA256SUMS.
+This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The new 5.2-second noodle sample used eight steps and the external DMD2 v3 g0042 adapter. It took 94.81 seconds from sampling to MP4 on a 48 GB RTX 4090 with 128 GB system RAM. The first comparison shows the old weights above the new ones. Long-clip timings use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the older three-column comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. The [92 GB experimental 1.5-bit model](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) is available on ModelScope. The complete 2-bit weights are on both ModelScope and Hugging Face. Pin a single repository revision for all downloads and retries, use a new directory and verify the entire snapshot against its SHA256SUMS.
 
-**A 5.2-second clip took about 178 seconds with the default `fast` engine, down from about 414 seconds with `legacy`.** That is about 2.3× the speed from the start of sampling to the finished MP4, excluding loading and warm-up.
+**With the earlier weights, a 5.2-second clip took about 178 seconds with the default `fast` engine, down from about 414 seconds with `legacy`.** That is about 2.3× the speed from the start of sampling to the finished MP4, excluding loading and warm-up.
 
 On one 48 GB RTX 4090, we ran three prompts (noodles, Mandarin dialogue and bilingual signs) at 848×480, 65 frames, 16 steps each, seed 42. With INT8 experts and SageAttention 2++, the 48 steps averaged 10.9 seconds and the slowest took 11.0 seconds. The original engine averaged about 25.5 seconds per step on the noodle clip. Loading and verifying the weights from a mechanical drive took about 745 seconds. Peak PyTorch GPU memory was 43.2 GiB. You need at least 97 GiB of available system RAM before starting.
 
