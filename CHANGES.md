@@ -13,12 +13,16 @@
 
 ## 权重 / Weights
 
+本版基于 [Sand AI MAGI-2 BF16](https://huggingface.co/sand-ai/MAGI-2)、[mesmertech MAGI-2 INT4-ConvRot](https://huggingface.co/mesmertech/MAGI-2-INT4-ConvRot) 和本项目早期 2bit 版，均保留 MAGI 社区许可。采用五题校准矩阵，分别对路由专家的两组投影做反馈量化，并按行重拟合非专家投影。36 个专家层均通过压制阶段的逐层误差核验。此项只衡量校准输入上的误差，不能用来推断成片质量的提升比例。配套的 `quant/` 仍是此前无校准基线的实验脚本。
+
 | 文件 | 来源及改动 |
 | --- | --- |
-| model-00004-of-00041.safetensors 至 model-00039-of-00041.safetensors（含两端） | 第 2–37 层。将原版 BF16 路由专家 W_gate_up 和 W_down 改为 64 状态、每两权重 4 位的 QTIP 风格码流。按 256 维旋转，64 个权重共享 FP8 相对尺度，每行 FP16 绝对尺度。无校准。其余张量沿用下述 INT4 来源。 |
-| 第 1、2、3、40、41 片和 audio_latent_stats.safetensors | 原样沿用 [mesmertech/MAGI-2-INT4-ConvRot](https://huggingface.co/mesmertech/MAGI-2-INT4-ConvRot)（同一 MAGI 社区许可）。音频统计不含解码器权重。 |
+| 第 4 至 39 片 | 第 2 至 37 层的 W_gate_up、W_down 重新压制为每权重 2 位的 64 状态 QTIP 风格码流，分组尺度为 FP8、逐行尺度为 FP16。每层还更新 8 组非专家 INT4 投影及配套尺度。 |
+| 第 2、3、40、41 片 | 第 0、1、38、39 层不含路由专家，每层重拟合 4 组非专家 INT4 投影及配套尺度。共计 36 × 8 + 4 × 4 = 304 组。 |
+| 第 1 片、音频统计 | 沿用此前的 INT4-ConvRot 来源，音频统计不含音频解码器权重。 |
+| reference.json | 对新版第 4 片的第 2 层全部 4096 个专家，分别解码两个投影并记录 BF16 字节 SHA-256。 |
 | config.json、LICENSE | 沿用原版 MAGI-2。config 描述网络结构，量化标记在分片内。 |
-| model.safetensors.index.json、各 .sha256、SHA256SUMS | 重建索引与摘要。SHA256SUMS 覆盖其自身以外的模型快照文件。 |
+| model.safetensors.index.json、各 .sha256、SHA256SUMS | 索引与此前快照一致。分片摘要与新权重配套，模型站 SHA256SUMS 覆盖其自身以外的模型快照文件。 |
 
 ## 2bit 推理引擎
 
@@ -34,7 +38,7 @@
 - [LatentFlow](https://github.com/alisson-anjos/LatentFlow/tree/5cd0eff08c81ee15846024ca676bf5bdf2409137)，Copyright (c) 2026 Alisson Anjos，[MIT 原文](licenses/LatentFlow-MIT.txt)。原实验调用其 `grids.py` 和 `convrot.py`。发布版在 `quant/pack.py` 适配旋转及码表生成逻辑，保留 MIT 声明。码表由 1,024 个正态分位数、两次随机排列（种子 1337）及逐列标准化生成。
 - [Cornell-RelaxML/QTIP](https://github.com/Cornell-RelaxML/qtip) 为 GPL-3.0。这里借鉴格形量化思路，没有打包其源码或外部码表文件。未纳入 [alisson-anjos/MAGI-2-ComfyUI](https://github.com/alisson-anjos/MAGI-2-ComfyUI) 代码。上游和第三方各自保留其权利。
 
-**English.** Shards 4–39 replace both routed banks with rotated two-bit trellis codes, per-row FP16 and per-64 FP8 scales. The remaining tensors, shards 1–3 and 40–41, and audio statistics come from mesmertech INT4-ConvRot. The index and checksums were regenerated. The patch changes memory, sampling, streaming and weight handling in the four named files. The original nine engine modules and standalone entry points are joined by four modules. The default is now `fast`. Use `--engine legacy` or `--engine bf16` to switch modes. Based on Hearmeman24/HmAI and mesmerlord, hm_q2.py decodes QTIP rows into INT8 or BF16 expert inputs, hm_kernels.py adapts two-pass routing with the FlashInfer kernel layout, hm_dense.py fuses dense and residual projections, and hm_attention.py integrates optional SageAttention. The sampler retries a failed SageAttention step from the original audio and video latents with stock attention. The launcher reports memory errors in Chinese. See NOTICE and THIRD_PARTY_LICENSES.md for attribution. LatentFlow-derived code retains its MIT notice. No third-party encoder or VAE weights are included. Preserve all notices, identify modifications, bind recipients to the full license and AUP, and retain equally protective disclaimers and liability limits.
+**English.** Shards 4–39 replace both routed banks with rotated two-bit trellis codes, per-row FP16 and per-64 FP8 scales. Both routed projections use feedback quantization with calibration data. We refit 304 non-expert INT4 projection groups across layers 0–39. Shards 2–41 and their checksums changed. Shard 1, the index, configuration and audio statistics match the previous snapshot. The CPU reference digests have been updated. The patch changes memory, sampling, streaming and weight handling in the four named files. The original nine engine modules and standalone entry points are joined by four modules. The default is now `fast`. Use `--engine legacy` or `--engine bf16` to switch modes. Based on Hearmeman24/HmAI and mesmerlord, hm_q2.py decodes QTIP rows into INT8 or BF16 expert inputs, hm_kernels.py adapts two-pass routing with the FlashInfer kernel layout, hm_dense.py fuses dense and residual projections, and hm_attention.py integrates optional SageAttention. The sampler retries a failed SageAttention step from the original audio and video latents with stock attention. The launcher reports memory errors in Chinese. See NOTICE and THIRD_PARTY_LICENSES.md for attribution. LatentFlow-derived code retains its MIT notice. No third-party encoder or VAE weights are included. Preserve all notices, identify modifications, bind recipients to the full license and AUP, and retain equally protective disclaimers and liability limits.
 
 ## 可选的 2bit 采样与长片入口
 

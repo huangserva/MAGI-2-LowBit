@@ -2,19 +2,25 @@
 
 [![2bit 成片，点开看有声版](assets/nightmarket-q2.gif)](assets/nightmarket-q2.mp4)
 
-**把 965 GB 的 MAGI-2 主模型压到 135 GB，一张 48 GB 显存的 4090 加 128 GB 内存就能出片，批量实测一次装载连出三条。** / MAGI-2 main weights reduced from 965 GB to 135 GB, running on one 48 GB RTX 4090 with 128 GB RAM.
+**把 965 GB 的 MAGI-2 主模型压到 135 GB，一张 48 GB 显存的 4090 加 128 GB 内存就能出片，旧版实测一次装载连出三条。** / MAGI-2 main weights reduced from 965 GB to 135 GB, running on one 48 GB RTX 4090 with 128 GB RAM.
 
-**[▶ 播放我们的 2bit 成片（MP4，有声，5.20 秒）](assets/nightmarket-q2.mp4)**　·　AI 生成，非官方实验 / Unofficial, AI-generated sample
+**[▶ 播放旧权重 2bit 样片（MP4，有声，5.20 秒）](assets/nightmarket-q2.mp4)**　·　AI 生成，非官方实验 / Unofficial, AI-generated sample
 
 **仅限非商用，免费再分发。Non-commercial use only.** 下载或使用协议所涉材料即受 [MAGI Model Community License v1.0](LICENSE) 全文约束，包括第 III、IV、V.2、VI、VII 条及附件 1 的可接受使用政策、免责和责任限制。未经专项书面授权不得用模型或输出训练其他模型，非商用 MAGI 权重衍生例外见第 V.2 条。营利机构内部使用、引流变现和免费对外托管推理也须单独取得书面授权。下游接收者须遵守同等限制。详见[改动、来源与分发条件](CHANGES.md)及 [NOTICE](NOTICE)。
 
 ![同帧对照。左列 4bit，中列 2bit，右列 1bit。各行依次为第 0、14、20、30、46、62 帧](assets/nightmarket-4-2-1.jpg)
 
+## 新权重与 8 步采样
+
+本版重新压制了 36 个路由专家层的 2bit 权重，并按行重新拟合 304 组非专家 INT4 投影。网络结构和分片大小不变，41 个分片中有 40 个内容更新。具体改动和来源见 [CHANGES.md](CHANGES.md)。本页已有样片和下方速度数据来自旧权重及试验引擎。相同种子下，新权重的画面和声音可能变化。
+
+默认仍是 16 步。6 步与 8 步共用 Alissonerdx 的外置 DMD2 v3 g0042 补丁，包内不含补丁。请从[原作者仓库](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)单独取得，仅限非商用。见下方[使用方法与校验值](#可选的少步数长片与首帧续接)。12 步和 16 步无需补丁。
+
 ## 版本 / Versions
 
 | 版本 | 主模型大小 | 状态 | 下载 |
 | --- | --- | --- | --- |
-| **2bit** | 134.78 GB | 已发布，能出片 / Released | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)（41 片齐全） · [Hugging Face](https://huggingface.co/huangserva/MAGI-2-Q2)（41 片齐全） |
+| **2bit** | 134.78 GB | 重新压制 / Requantized | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files) · [Hugging Face](https://huggingface.co/huangserva/MAGI-2-Q2) |
 | 1bit + 2bit 混合 | 118.67 GB | 实验中，出过一条正常短片 / Experimental | 未提供 / Not available |
 | 1bit | 约 77 GB | 旧版整条花屏，正在改压法 / In progress | 未提供 / Not available |
 
@@ -24,7 +30,7 @@
 
 > **Terms for all recipients.** The [full license](LICENSE), including Sections III–VII, Annex 1, disclaimers and limitations of liability, binds recipients. No commercial use of the model or outputs, including for-profit evaluation or free hosted inference, without a separate written license. No training or improving other AI models with the model or outputs without specific prior written authorization. The Section V.2 exception covers non-commercial MAGI-2 weight-based derivatives. Keep the same restrictions and notices when redistributing.
 
-## 一条 5.2 秒的视频要跑多久？
+## 旧权重实测，一条 5.2 秒的视频要跑多久？
 
 **同样一条 2bit 视频，以前要等 7 分钟左右，现在差不多 3 分钟就能出片。**
 
@@ -47,32 +53,9 @@
 
 ## 已经下过模型，怎么更新？
 
-**135 GB 的模型不用重新下。** 如果你按本页说明装过旧版，先进入原来的代码目录，在 Bash 里执行下面这段命令。它会新建一个代码目录，沿用原来的环境、上游源码、模型和辅助组件。模型放在别处的话，先把 `MODEL` 设成那个目录的绝对路径。
+**请把新版模型快照和配套代码放在新目录，保留原目录。** 仅更新推理代码不会改变原有权重。新版第 2 至 41 片均已更新，不能靠文件名和大小区分版本。不要混用旧分片、校验文件或旧版 `reference.json`。
 
-```bash
-export OLD="$PWD"
-export MODEL="${MODEL:-$OLD}"
-if [ ! -f "$MODEL/model.safetensors.index.json" ]; then export MODEL="$OLD/model"; fi
-export NEW="$OLD/../MAGI-2-LowBit-fast"
-bash -eu <<'UPDATE'
-  test -f "$MODEL/model.safetensors.index.json"
-  test -x "$OLD/.venv/bin/python"
-  test -d "$OLD/components"
-  test -d "$OLD/upstream/backend"
-  git clone --branch main --depth 1 --filter=blob:none --sparse https://github.com/huangserva/MAGI-2-LowBit.git "$NEW"
-  cd "$NEW"
-  git sparse-checkout set engine licenses
-  ln -s "$OLD/.venv" .venv
-  ln -s "$OLD/components" components
-  .venv/bin/python -I prepare.py "$OLD/upstream"
-  CUDA_VISIBLE_DEVICES="" .venv/bin/python -I run.py --model "$MODEL" --plan
-UPDATE
-if [ "$?" -eq 0 ]; then cd "$NEW" && source .venv/bin/activate; fi
-```
-
-看到 `ENGINE fast` 和显存、内存预算，就可以跳过下面的新装步骤，直接看「2bit 推理引擎选项」。旧目录要保留。
-
-如果你只下了权重，还没装过引擎，按「安装和 CPU 核对」操作，跳过下载模型的命令就可以。
+按下一节安装说明下载整套新版快照。使用完整模型快照时，在快照根目录执行 `sha256sum -c SHA256SUMS`，然后按[安装和 CPU 核对](#安装和-cpu-核对)运行新版自检。若使用独立代码仓库，模型目录的 `SHA256SUMS` 校验模型快照，代码目录的同名文件仅校验代码包。复用本地辅助组件前，请核对路径与来源。编译所得的 `runtime/` 需由这版代码重新生成。
 
 ## 旧引擎的六条 2bit 短片实测
 
@@ -94,7 +77,7 @@ if [ "$?" -eq 0 ]; then cd "$NEW" && source .venv/bin/activate; fi
 
 ## 旧引擎夜市炒面单片基线
 
-这里的 2bit 只指 36 层路由专家。每层 16 头，每头 256 个专家。其余部分沿用 [mesmertech 的 INT4-ConvRot](https://huggingface.co/mesmertech/MAGI-2-INT4-ConvRot)，含更高精度张量。主模型 41 片共 **134,778,731,872 字节**，约 134.78 GB / 125.52 GiB。另需文本编码器与音视频解码器。自定义格式，需下方补丁引擎。
+这次基线的 2bit 只指 36 层路由专家。每层 16 头，每头 256 个专家。其余部分沿用 [mesmertech 的 INT4-ConvRot](https://huggingface.co/mesmertech/MAGI-2-INT4-ConvRot)，含更高精度张量。主模型 41 片共 **134,778,731,872 字节**，约 134.78 GB / 125.52 GiB。另需文本编码器与音视频解码器。自定义格式，需下方补丁引擎。
 
 | 项目 | 单次实测 |
 | --- | --- |
@@ -109,7 +92,7 @@ if [ "$?" -eq 0 ]; then cd "$NEW" && source .venv/bin/activate; fi
 
 ## 安装和 CPU 核对
 
-在 Linux x86-64、Python 3.12、Git、venv 下，从本项目根目录执行。权重、索引、同名 .sha256、配置和音频统计文件放在同一个目录。完整模型仓库可直接在根目录运行。若只拿到代码，请将[配套模型快照](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)放到 `model/`。安装了魔搭命令行的用户可先在代码根目录执行 `modelscope download --model servasyy/MAGI-2-Q2 --local_dir model`。Hugging Face 的权重传齐后，也可用 `hf download huangserva/MAGI-2-Q2 --local-dir model`。所有命令使用 Bash。
+在 Linux x86-64、Python 3.12、Git、venv 下，从本项目根目录执行。权重、索引、同名 .sha256、配置和音频统计文件放在同一个目录。完整模型仓库可直接在根目录运行。若只拿到代码，请将[配套模型快照](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)放到 `model/`。安装了魔搭命令行的用户可先在代码根目录执行 `modelscope download --model servasyy/MAGI-2-Q2 --local_dir model`。也可以用 `hf download huangserva/MAGI-2-Q2 --local-dir model`。所有命令使用 Bash。
 
 ```bash
 export MODEL="$PWD"
@@ -123,7 +106,7 @@ python -I prepare.py upstream
 CUDA_VISIBLE_DEVICES="" python -I selftest.py "$MODEL"
 ```
 
-也可用[同提交的源码归档](https://github.com/mesmerlord/ComfyUI-MAGI2Wrapper/archive/4ce06d8a6962b66ae15bd92aca74572e2e00354a.tar.gz)解压为 `upstream/`，替代两条 Git 命令。`prepare.py` 核对上游后端逐文件 SHA-256，应用 `engine.patch`，加入 `engine/` 的模块，生成 `runtime/backend/`。只运行一次，保留上游许可。CPU 测试只需 NumPy，核对 41 片文件名与总长，再解码第 4 片的第 2 层全部 4,096 个专家，对照原压制端的 BF16 字节摘要。成功显示 `PASS`。验证完整下载可另运行 `(cd "$MODEL" && sha256sum -c SHA256SUMS)`，会读取整套模型。
+也可用[同提交的源码归档](https://github.com/mesmerlord/ComfyUI-MAGI2Wrapper/archive/4ce06d8a6962b66ae15bd92aca74572e2e00354a.tar.gz)解压为 `upstream/`，替代两条 Git 命令。`prepare.py` 核对上游后端逐文件 SHA-256，应用 `engine.patch`，加入 `engine/` 的模块，生成 `runtime/backend/`。只运行一次，保留上游许可。CPU 测试只需 NumPy，核对 41 片文件名与总长，再解码第 4 片的第 2 层全部 4,096 个专家，对照此次重新压制后解码的 BF16 字节摘要。成功显示 `PASS`。验证完整下载可另运行 `(cd "$MODEL" && sha256sum -c SHA256SUMS)`，会读取整套模型。
 
 ## 单片与批量
 
@@ -167,7 +150,7 @@ bash render.sh --model "$MODEL"
 | `--steps 8` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 | `--steps 6` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 
-今晚一组打斗画面里 8 步在贴身快打处更清楚，其他地方差别小，先用自己的画面试。求快用 6 步。6 步和 8 步均可选 12.5 或 25 fps、首帧与续接。**8 步实测过 12.5 fps 的 65 帧和 25 fps 的 150 帧。189 帧和 186 帧的 8 步、所有 8 步续接均未实测。**
+我实测的一组打斗画面里 8 步在贴身快打处更清楚，其他地方差别小，先用自己的画面试。求快用 6 步。6 步和 8 步均可选 12.5 或 25 fps、首帧与续接。**8 步实测过 12.5 fps 的 65 帧和 25 fps 的 150 帧。189 帧和 186 帧的 8 步、所有 8 步续接均未实测。**
 
 **6 步和 8 步用的 LoRA 是 Alissonerdx 的半成品（WIP），仅限非商用。** 请先阅读[作者说明](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)和 [MAGI Model Community License Agreement v1.0](LICENSE)，自行从作者处[下载新版 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors)，存放在仓库外。程序不下载、不分发、不合并到主权重，拒绝同名旧版。文件为 113,280,072 字节，SHA-256 为 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`。
 
@@ -244,7 +227,7 @@ mv inbox/001.part inbox/001.json
 
 ## 2bit 推理引擎选项
 
-默认使用 `fast`。同一批次共用一个档位，三档都用原来的 2bit 权重，都不跳步。
+默认使用 `fast`。同一批次共用一个档位，三档都读取同一份 2bit 权重。不传新参数时均为 16 步，新增采样档仅限 fast。
 
 | 开关 | 专家与注意力 | 说明 |
 | --- | --- | --- |
@@ -310,9 +293,9 @@ git -C SageAttention-src checkout --detach eed55afe8c3213a2e32a7d6aec150fd79d6e4
 
 以上检查只覆盖编译、导入和动态链接，不使用显卡。首次运行仍会用小张量检查输出和 softmax 归一化。切换 PyTorch 或 CUDA 版本后需要重新编译。参考 [SageAttention 源码](https://github.com/thu-ml/SageAttention/tree/eed55afe8c3213a2e32a7d6aec150fd79d6e49f5)、[PyTorch 扩展构建](https://docs.pytorch.org/docs/stable/cpp_extension.html) 和 [NVCC 环境变量](https://docs.nvidia.com/cuda/cuda-compiler-driver-nvcc/index.html#nvcc-environment-variables)。
 
-## 从 BF16 重做（可选）
+## 从 BF16 重做旧版基线（可选）
 
-使用现成模型可跳过。需另备并校验完整的 [MAGI-2 BF16](https://huggingface.co/sand-ai/MAGI-2) 与 [INT4-ConvRot](https://huggingface.co/mesmertech/MAGI-2-INT4-ConvRot) 快照，分别放在 `bf16/` 和 `int4/`。需要额外输出空间约 135 GB，以及 nvcc 与 g++-12。仅在独占 GPU 环境执行。
+本节脚本仅重做旧版无校准基线，不包含新版专家反馈和非专家重拟合流程，不能重建新版分片或匹配新版摘要。使用现成模型可跳过。需另备并校验完整的 [MAGI-2 BF16](https://huggingface.co/sand-ai/MAGI-2) 与 [INT4-ConvRot](https://huggingface.co/mesmertech/MAGI-2-INT4-ConvRot) 快照，分别放在 `bf16/` 和 `int4/`。需要额外输出空间约 135 GB，以及 nvcc 与 g++-12。仅在独占 GPU 环境执行。
 
 ```bash
 nvcc -ccbin g++-12 -O3 -arch=sm_89 --shared -Xcompiler -fPIC -o quant/vit.so quant/viterbi.cu
@@ -323,7 +306,7 @@ python -I quant/pack.py --bf16 bf16 --int4 int4 --output rebuilt
 
 ## English
 
-This unofficial modification based on MAGI-2 quantizes only the routed experts in 36 layers. Other tensors come from mesmertech INT4-ConvRot. The 41 shards total 134.78 GB. Left to right the comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. Work on 1-bit and mixed builds is tracked in [1bit/](1bit/README.md). The complete 2-bit weights are on both ModelScope and Hugging Face.
+This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The existing samples and speed measurements use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. Work on 1-bit and mixed builds is tracked in [1bit/](1bit/README.md). The complete 2-bit weights are on both ModelScope and Hugging Face.
 
 **A 5.2-second clip took about 178 seconds with the default `fast` engine, down from about 414 seconds with `legacy`.** That is about 2.3× the speed from the start of sampling to the finished MP4, excluding loading and warm-up.
 
@@ -335,7 +318,8 @@ On one 48 GB RTX 4090, we ran three prompts (noodles, Mandarin dialogue and bili
 
 HmAI INT8 kernels and SageAttention use approximate arithmetic for video, audio and text. Even with the same seed, frames will not match pixel for pixel. The street scene had one cyclist instead of two. Dialogue and lip sync can also change.
 
-**Already have the 135 GB model?** Run the update block under “已经下过模型，怎么更新？” from your old code directory. It checks out the code in a new directory and reuses your existing weights, virtual environment, upstream source and components. Keep the old directory. Set `MODEL` to an absolute path if your weights are stored elsewhere.
+**Already have the 135 GB model?** Download a fresh matching snapshot in a new directory. Shards 2 through 41 changed without changing size. Verify the new manifest and run the matching CPU self-test. Updating the code alone leaves the old weights in place. The optional packing scripts reproduce only the older baseline.
+
 
 For 65 frames at the measured 10.9 seconds per step, build SageAttention using the CUDA 13.x instructions below the engine table. If it is missing, the GPU is not sm_89 or its self-check fails, the engine warns once and uses stock attention. INT8 experts with stock attention run more slowly and have only been tested on a single layer, not a full clip. A recoverable SageAttention failure restarts the entire current step with stock attention. Choose `--engine legacy` for the original engine tested on full clips, or `--engine bf16` for BF16 experts with accelerated dense layers and optional SageAttention.
 

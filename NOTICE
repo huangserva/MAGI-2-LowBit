@@ -98,3 +98,14 @@ MAGI Model Community License Agreement v1.0, weights not redistributed).
 hibalos, magi2-single-gpu-bench, damped AB2 formula reference. The 12-step
 integrator is independently implemented. Wan-AI, Wan2.2 VAE (external).
 See CHANGES.md for implementation changes and links to the original projects.
+
+Requantized Q2 model based on MAGI-2
+------------------------------------
+Original MAGI-2 copyright 2026 SANDAI PTE. LIMITED. All rights reserved.
+Based on Sand AI MAGI-2, mesmertech MAGI-2-INT4-ConvRot and the earlier
+Q2 build. Changes include two-bit feedback quantization for 36 routed
+expert layers, row-wise refitting of 304 non-expert INT4 projection groups
+and updated CPU reference digests. See CHANGES.md and LICENSE.
+Six- and eight-step Euler sampling use Alissonerdx's external DMD2 v3
+g0042 WIP adapter. The adapter is not distributed with this package.
+The original notices and non-commercial license restrictions remain in force.
