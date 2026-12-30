@@ -41,7 +41,7 @@
 
 `fast` 用了 HmAI 的 INT8 专家计算和 SageAttention 的近似算法，画面不会和旧版逐像素一样。比如同样的提示词和种子，旧版里有两个人骑车从招牌前经过，新版里只有一个。视频、声音和文字都会经过近似计算，台词和口型也可能变。
 
-**不装 SageAttention 也能跑，但会慢一些。** 程序会提示一次，自动换回标准注意力，专家仍用 INT8。这个组合只测过单层，还没测过整片。
+**65 帧不装 SageAttention 也能跑，但会慢一些。** 程序会提示一次，自动换回标准注意力，专家仍用 INT8。这个组合只测过单层，还没测过整片。
 
 想跑到每步 10.9 秒左右，请按下面的说明编译安装 SageAttention。想用跑过整片的旧版，加上 `--engine legacy` 就可以。
 
@@ -86,7 +86,7 @@ if [ "$?" -eq 0 ]; then cd "$NEW" && source .venv/bin/activate; fi
 | 四人同框 | 人数和站位正确，三名男子长得很像，挥手时手指发糊。 |
 | 夜市炒面 · 种子 42 和 43 | 两次颠锅时面条都整团拱起，很少散开。原始对照见页首。 |
 
-这些结果只描述本次样片，不能据此估计成功率或把差异全部归因于量化。另一次实验用三个片段首帧衔接，拼成 14.72 秒打戏。该实验用了单独修改的推理程序，**本发布包没有首帧续拍入口**。
+这些结果只描述本次样片，不能据此估计成功率或把差异全部归因于量化。另一次实验用三个片段首帧衔接，拼成 14.72 秒打戏。该实验用了单独修改的推理程序。本版的续接用法见下方「可选的少步数、长片与首帧续接」。
 
 ### 旧引擎批量命令的实际用时
 
@@ -154,7 +154,79 @@ bash render.sh --model "$MODEL"
 | 分词与模板 | [Qwen3.5-27B](https://huggingface.co/Qwen/Qwen3.5-27B/tree/81a287ca484a5e71148f5beb7f367bb5286d70f9) | qwen35-tokenizer/ |
 | 视频解码 | [MAGI-2-TurboVAED](https://huggingface.co/sand-ai/MAGI-2-TurboVAED) | turbo_vae/ |
 | 音频解码 | [εar-VAE](https://huggingface.co/earlab/EAR_VAE/blob/main/pretrained_weight/ear_vae_44k.pyt) | ear_vae.pyt |
-| 首帧编码，本例不用 | [Wan2.2 VAE](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B/blob/main/Wan2.2_VAE.pth) | Wan2.2_VAE.pth |
+| 首帧或续接时另备 | [Wan2.2 VAE](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B/blob/main/Wan2.2_VAE.pth) | Wan2.2_VAE.pth |
+
+## 可选的少步数、长片与首帧续接
+
+原命令保持 16 步、65 帧、种子 42。下面的新参数仅供 2bit 的 `fast` 引擎使用。整批共用 `--frames` 和 `--fps`，默认 12.5 fps，画面 848×480，声音 44.1 kHz 双声道。
+
+| 步数 | 算法 | 首帧和续接 |
+| --- | --- | --- |
+| `--steps 16` | 原 Euler，无需 LoRA | 支持 |
+| `--steps 12` | 阻尼 AB2，无需训练或 LoRA | 仅纯文生视频 |
+| `--steps 6` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
+
+**6 步用的 LoRA 是 Alissonerdx 的半成品（WIP），仅限非商用。** 请先阅读[作者说明](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)和 [MAGI Model Community License Agreement v1.0](LICENSE)，自行从作者处[下载新版 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors)，存放在仓库外。程序不下载、不分发、不合并到主权重，拒绝同名旧版。文件为 113,280,072 字节，SHA-256 为 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`。
+
+| 帧数 / 帧率 | 时长 | 启动前系统可用内存 | 权重及缓冲布局 |
+| --- | --- | --- | --- |
+| 65 / 12.5（默认） | 5.20 秒 | 至少 97 GiB | 约 39.52 GiB 显存、86 GiB 锁页内存 |
+| 189 / 12.5 | 15.12 秒 | 至少 93 GiB | 约 29.52 GiB 显存、82 GiB 锁页内存（含两个预取槽），每步从固态盘读取约 16 GiB |
+| 150 / 25 | 6.00 秒 | 至少 93 GiB | 同 189 帧 |
+| 186 / 25 | 7.44 秒 | 至少 93 GiB | 同 189 帧 |
+
+`--fps 25` 默认为 150 帧，可加 `--frames 186`。模型在 25 fps 时间轴上采样，音频每声道分别截取 264600、328104 个样本。沿用 [MAGI-2](https://huggingface.co/sand-ai/MAGI-2) 上游解码流程，149 或 185 帧后复制末帧一次，不插帧、不加速。续接剪辑注意这张重复帧。LoRA 作者没有说明训练帧率。
+
+189 帧和两个 25 fps 档均要求将模型放在支持 Linux `O_DIRECT` 的本地固态盘，并按下节安装 sm_89 的 SageAttention 2++。首次装载校验全部分片，之后按步预取 16 个专家下行投影并重新核对 SHA-256。日志 `SSD_STEP` 记录实际读取字节、读取含校验时间和等待时间。新增入口会在装载前为工作区和至少 1.5 GiB 显存余量做预算，运行期间系统可用内存低于 5.2 GiB 会退出。
+
+**实测范围。** 以下均为整理前的 6 步试验，只用过一台 48 GB 显存的 RTX 4090。每条从开始采样计到 MP4 写完，不含装载校验、首帧和文本编码、预热。整卡约每 50 毫秒采样，可能漏掉瞬时峰值。
+
+| 帧数 / 帧率 | 条数 | 每条平均用时 | 每步用时 | 整卡实测最高值 |
+| --- | ---: | ---: | ---: | ---: |
+| 189 / 12.5 | 8 | 261 秒 | 各片均值 40.8 至 42.6 秒 | 40.8 GiB |
+| 150 / 25 | 4 | 189.55 秒 | 平均 30.27 秒 | 38.88 GiB |
+| 186 / 25 | 2 | 249.82 秒 | 平均 39.94 秒 | 40.42 GiB |
+
+189 帧两轮装载校验约 120 至 183 秒，预热约 48 至 51 秒。25 fps 两次有效装载约 122 和 227 秒，尚未验证 12、16 步。快动作会糊，续接可能出现色调变重、纹理丢失。一次 25 fps 试验中，掀翻的桌子在片尾自行复原。建议检查尾部再决定续接位置。
+
+65 帧的 6、12 步此前用 82 GiB 锁页内存加固态盘轮换。当前 86 GiB 锁页布局还没用这两档出片。整理版只做过 [CPU 回归](REGRESSION.md)，真实显卡输出和耗时待复测。
+
+### 先检查，再运行
+
+12 步单片可直接运行 `bash render.sh --model "$MODEL" --steps 12`。带首帧或续接要另备上表中的 `components/Wan2.2_VAE.pth`。首帧用 848×480 或 1664×936 单帧 PNG，程序在 CPU 上居中裁切、缩放并编码。以下例子把两段写进 `story.json`，首图路径相对清单目录。
+
+```json
+[
+  {"prompt":"茶楼里两人拉开架势。","seed":42,"first_frame":"open.png"},
+  {"prompt":"两人交手后收势，镜头拉远。","seed":42,"previous":true}
+]
+```
+
+```bash
+LORA="$HOME/models/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors"
+opts=(--model "$MODEL" --steps 6 --dmd2 "$LORA" --frames 189 --jobs story.json)
+CUDA_VISIBLE_DEVICES="" python -I run.py "${opts[@]}" --plan
+bash render.sh "${opts[@]}" --inbox inbox --idle-seconds 120
+```
+
+要一次生成 6 秒原生 25 fps，把上例的 `--frames 189` 换成 `--fps 25 --frames 150`。
+
+`--plan` 在 CPU 核对清单、首图、LoRA、实际分词长度、分片布局和长片直接读取能力，打印内存预算。正式启动时另查实际内存、显存和长片注意力扩展。每条文本编码最多 4096 个位置，音视频和文本合计最多 80500 个位置。每条可用 `steps` 覆盖批次步数。计划用 6 步时，启动清单须包含至少一条 6 步任务并传入 `--dmd2`。
+
+也可以用 `--first-frame open.png` 指定第一条的首图，用 `--chain` 让后续所有片段续接。不要与同一条的首图字段重复指定。新增入口在每条 MP4 旁保留封装前的 RGB 末帧 `.last.png` 和审计记录 `.json`。续接时把这张无损 PNG 编码为下一段的首帧条件，每步固定该潜变量。各段分别输出，声音独立生成。
+
+### 运行中追加
+
+`--inbox` 请使用私有目录，不要使用共享位置。程序新建目录时使用 0700 权限。已有目录须为空、归当前用户所有，组和其他用户不可写。清单和 PNG 须为普通文件，不接受符号链接。等程序建好目录后，在同一工作目录另开终端，先写临时文件，再原子改名。示例会接着上一段生成，复用已装载的主模型。
+
+```bash
+printf '%s\n' '[{"prompt":"两人抱拳道别。","seed":43,"previous":true}]' > inbox/001.part
+mv inbox/001.part inbox/001.json
+```
+
+启动清单处理完后，按三位数字文件名顺序接收后续清单。追加首图须先放入收件目录，清单只写文件名。每个清单先整批校验，处理期间标为 `.running`，写完改为 `.done`，输入错误改为 `.rejected` 并打印原因。总计最多 10 条。队列耗尽默认等 30 秒，可设 1 至 3600 秒。创建 `inbox/stop` 可在当前清单结束后停止接收。
+
+如果进程中断，`.running` 表示该清单可能只完成了一部分。`.tmp` 和 `.last.part` 是未提交的 MP4、尾帧临时文件。程序会在普通写出异常时清理临时文件，强制退出或目录不可写时可能留下它们。确认进程已退出后，先核对已写完的 MP4 和尾帧，再把未完成的条目放入新清单，使用新的输出目录和收件目录。程序不会自动续跑。
 
 ## 2bit 推理引擎选项
 
@@ -168,7 +240,7 @@ bash render.sh --model "$MODEL"
 
 两个加速档的稠密投影只对视频使用 INT8，文字和音频保留 16 位。`bf16` 只切换专家精度，仍会尝试使用 SageAttention。
 
-如果显卡架构不是 sm_89、扩展加载失败或自检没通过，程序也会提示一次，换回标准注意力。正式采样时遇到可恢复的 SageAttention 错误，会丢弃这一步的中间结果，用标准注意力从这一步的开头重算，后面也沿用标准注意力。
+以下回退仅适用于 65 帧。189 帧及两个 25 fps 档遇到扩展不可用或出错会终止。如果显卡架构不是 sm_89、扩展加载失败或自检没通过，程序也会提示一次，换回标准注意力。正式采样时遇到可恢复的 SageAttention 错误，会丢弃这一步的中间结果，用标准注意力从这一步的开头重算，后面也沿用标准注意力。
 
 日志里出现 `SageAttention sm_89 active` 且后面没有回退提示，才说明用上了 SageAttention。
 
@@ -243,15 +315,19 @@ This unofficial modification based on MAGI-2 quantizes only the routed experts i
 
 On one 48 GB RTX 4090, we ran three prompts (noodles, Mandarin dialogue and bilingual signs) at 848×480, 65 frames, 16 steps each, seed 42. With INT8 experts and SageAttention 2++, the 48 steps averaged 10.9 seconds and the slowest took 11.0 seconds. The original engine averaged about 25.5 seconds per step on the noodle clip. Loading and verifying the weights from a mechanical drive took about 745 seconds. Peak PyTorch GPU memory was 43.2 GiB. You need at least 97 GiB of available system RAM before starting.
 
+**Optional Q2 fast modes.** The default is 16 steps at 12.5 fps. Use `--steps 12` for text-only sampling without an adapter. For `--steps 6 --dmd2 PATH`, obtain [Alissonerdx’s external DMD2 v3 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors) separately. This work in progress is for non-commercial use under the [MAGI Model Community License Agreement v1.0](LICENSE). We do not redistribute it. Check for 113,280,072 bytes and SHA-256 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`. The [author](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md) does not specify the training frame rate.
+
+`--frames 189` at 12.5 fps and `--fps 25` with 150 or 186 frames require at least 93 GiB of available system RAM, a local SSD supporting Linux `O_DIRECT` (about 16 GiB read per step) and SageAttention 2++ on sm_89. At 25 fps the decoder repeats the final frame once. On a single 48 GB RTX 4090, six-step prototypes averaged 261, 190 and 250 seconds respectively from sampling to MP4, with sampled board peaks of 40.8, 38.9 and 40.4 GiB. Fast motion may blur and scene continuity may fail. The new 65-frame layout with 86 GiB pinned has yet to be tested at 6 or 12 steps on hardware.
+
 HmAI INT8 kernels and SageAttention use approximate arithmetic for video, audio and text. Even with the same seed, frames will not match pixel for pixel. The street scene had one cyclist instead of two. Dialogue and lip sync can also change.
 
 **Already have the 135 GB model?** Run the update block under “已经下过模型，怎么更新？” from your old code directory. It checks out the code in a new directory and reuses your existing weights, virtual environment, upstream source and components. Keep the old directory. Set `MODEL` to an absolute path if your weights are stored elsewhere.
 
-For the measured 10.9 seconds per step, build SageAttention using the CUDA 13.x instructions below the engine table. If it is missing, the GPU is not sm_89 or its self-check fails, the engine warns once and uses stock attention. INT8 experts with stock attention run more slowly and have only been tested on a single layer, not a full clip. A recoverable SageAttention failure restarts the entire current step with stock attention. Choose `--engine legacy` for the original engine tested on full clips, or `--engine bf16` for BF16 experts with accelerated dense layers and optional SageAttention.
+For 65 frames at the measured 10.9 seconds per step, build SageAttention using the CUDA 13.x instructions below the engine table. If it is missing, the GPU is not sm_89 or its self-check fails, the engine warns once and uses stock attention. INT8 experts with stock attention run more slowly and have only been tested on a single layer, not a full clip. A recoverable SageAttention failure restarts the entire current step with stock attention. Choose `--engine legacy` for the original engine tested on full clips, or `--engine bf16` for BF16 experts with accelerated dense layers and optional SageAttention.
 
 The original engine ran on Linux with one 48 GiB RTX 4090 and 123.46 GiB system RAM. Peak PyTorch allocation was 42.81 GiB with 86 GiB pinned for weights. The 65-frame 848 × 480 run took 1,243.376 seconds from startup, including 771.616 seconds to load and verify. Sampling through muxing took 411.248 seconds. These timings describe the original single-clip run. Other hardware remains untested.
 
-We tested the original engine on six 5.20-second clips across five prompts. The Mandarin close-up, two-person fight and bilingual signs also had matched 4-bit runs. Both versions spoke the line correctly, blurred fast kicks and rendered the two large signs but lost small lettering. The 2-bit street scene added a second cyclist. In the four-person shot, three men looked alike. Noodles rose in one clump with both seeds. A separate three-segment, 14.72-second fight used an experimental first-frame continuation workflow that is unavailable in this package.
+We tested the original engine on six 5.20-second clips across five prompts. The Mandarin close-up, two-person fight and bilingual signs also had matched 4-bit runs. Both versions spoke the line correctly, blurred fast kicks and rendered the two large signs but lost small lettering. The 2-bit street scene added a second cyclist. In the four-person shot, three men looked alike. Noodles rose in one clump with both seeds. A separate three-segment, 14.72-second fight used an experimental first-frame continuation workflow. The optional fast path now accepts a PNG or the lossless last frame of the preceding clip.
 
 The original engine took 38 min 15 s from startup to finish for a batch of three clips. Peak host memory for the process group was 93.5 GiB.
 

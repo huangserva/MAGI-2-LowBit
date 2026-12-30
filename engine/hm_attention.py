@@ -100,6 +100,8 @@ def attend(stock):
                 inputs = (q, k, v) if retry else (q.clone(), k.clone(), v.clone())
                 return _compute(_state["sage"], *inputs, sinks, valid)
             except Exception as exc:
+                if _state.get("strict_story"):
+                    raise
                 _state["sage"] = None
                 reason = "显存不足" if isinstance(exc, torch.cuda.OutOfMemoryError) else str(exc)
                 log.warning("MAGI-2: SageAttention 运行失败（%s），改用原版注意力重算%s。", reason,

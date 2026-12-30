@@ -250,3 +250,30 @@
 +                    done = completed
 +
 +                v, u = forward_step(seq.forward, reset_progress, model, video, times, audio, float(at[i]))
+--- a/backend/stream.py
++++ b/backend/stream.py
+@@ -487,0 +488,3 @@
++            if getattr(staging, "dmd2", None) is not None and 2 <= i < 38:
++                gl.adapter = staging.dmd2[i]
++                gl.adapter.validate(layer)
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -49 +49 @@
+-           first_frame=None, progress=lambda done, total: None, interrupt=lambda: None, *, files=None, session=None):
++           first_frame=None, progress=lambda done, total: None, interrupt=lambda: None, *, files=None, session=None, multistep=False):
+@@ -70,0 +71,7 @@
++    if multistep:
++        from .fewsteps import Integrator
++        if first_frame is not None or (ec.shift, ec.audio_shift) != (7, 3):
++            raise ValueError("12 步仅支持文生视频和 7/3 偏移")
++        solver = Integrator(steps)
++        vt, at = solver.video, solver.audio
++
+@@ -142,2 +149,5 @@
+-            video.sub_(v * (vt[i] - vt[i+1]).to(device))
+-            audio.sub_(u * (at[i] - at[i+1]).to(device))
++            if multistep:
++                solver.update(i, video, audio, v, u)
++            else:
++                video.sub_(v * (vt[i] - vt[i+1]).to(device))
++                audio.sub_(u * (at[i] - at[i+1]).to(device))

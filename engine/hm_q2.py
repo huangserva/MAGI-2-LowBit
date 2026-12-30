@@ -79,9 +79,12 @@ def mlp(gl,module,x,ctx,options,interrupt,staging):
         return gl.mlp(None,None,module,x,ctx)
     from .stream import _experts
     sizes=ctx.sizes
-    a=gl.norm_rotate(x,module.pre_norm,sizes,both=True)
+    a=gl.norm_rotate(x,module.pre_norm,sizes,both=True,keep=x if gl.adapter is not None else None)
     src=gl.project(module.split_linear,a,sizes,x.new_empty(len(x),8192),exact=True)
-    gl.ffn(module.shared_gate_up_proj,module.shared_down_proj,a,sizes,x)
+    if gl.adapter is None:
+        gl.ffn(module.shared_gate_up_proj,module.shared_down_proj,a,sizes,x)
+    else:
+        gl.shared_dmd2(module, a, sizes, x)
     gl.ffn(module.modality_gate_up_proj,module.modality_down_proj,a,sizes,x,add=True)
     del a
     y=_experts(module.moe_mlp,src,options,interrupt,staging)

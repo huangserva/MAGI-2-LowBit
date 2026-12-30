@@ -90,3 +90,11 @@ Copyright 2023-2026 FlashInfer community (https://flashinfer.ai/)
 SageAttention team, Copyright (c) 2024, Apache License 2.0, optional external
 dependency, built separately by the user. No SageAttention binary is included.
 See LICENSE, THIRD_PARTY_LICENSES.md, licenses/Apache-2.0.txt and CHANGES.md.
+
+Optional Q2 sampling and continuation, based on MAGI-2
+-----------------------------------------------------
+Alissonerdx, MAGI-2 DMD2 v3 g0042 (external WIP LoRA, non-commercial,
+MAGI Model Community License Agreement v1.0, weights not redistributed).
+hibalos, magi2-single-gpu-bench, damped AB2 formula reference. The 12-step
+integrator is independently implemented. Wan-AI, Wan2.2 VAE (external).
+See CHANGES.md for implementation changes and links to the original projects.

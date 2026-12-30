@@ -1,0 +1,234 @@
+"""Q2 opt-in renderer. The published 16-step entry point stays in run.py."""
+from contextlib import nullcontext
+import gc
+import math
+import threading
+import time
+
+import numpy as np
+import torch
+
+import clips
+from backend import dmd2, encoders, fewsteps, hm_attention, loader4090, media
+from backend import sampler, ssd_down, stream, text, weights
+from backend.watch4090 import lock_libraries, process_usage
+
+G = 1 << 30
+QWEN = "Qwen3.5-27B-Q4_K_M.gguf"
+
+
+def check_capacity(available, gpu, long, device):
+    minimum = 93 if long else 97
+    if available < minimum:
+        raise MemoryError(f"启动前至少需要 {minimum} GiB 系统可用内存，当前 {available:.2f} GiB")
+    return check_vram(gpu, long, device)
+
+
+def check_vram(gpu, long, device):
+    free, total = torch.cuda.mem_get_info(device)
+    # Include decoder/adapter allocations and allow for the CUDA context.
+    usable = min(free + torch.cuda.memory_reserved(device), total - 1.25 * G) / G
+    need = gpu / G + (13.8 if long else 4.5) + 1.5
+    if usable < need:
+        raise MemoryError(f"Insufficient CUDA workspace: 显存预算需 {need:.2f} GiB，当前 {usable:.2f} GiB")
+    return (usable - 1.5) * G / total
+
+
+def margin(device):
+    torch.cuda.synchronize(device)
+    free, _ = torch.cuda.mem_get_info(device)
+    if free < 1.5 * G:
+        raise MemoryError("Insufficient CUDA workspace: 显存余量不足 1.5 GiB")
+
+
+def encode_image(image, aux):
+    rgb = torch.from_numpy(np.array(image, dtype=np.uint8))[None].float() / 255
+    latent = media.encode_frame(aux / "Wan2.2_VAE.pth", rgb, 848, 480, torch.device("cpu"))
+    if latent.shape != (48, 1, 30, 53) or latent.dtype != torch.float32 or not latent.isfinite().all():
+        raise ValueError("首帧潜变量形状、精度或数值异常")
+    return latent
+
+
+def tokenizer(aux):
+    from transformers import AutoTokenizer
+    path = aux / QWEN
+    if not path.is_file():
+        raise ValueError(f"找不到文本编码器 {path}")
+    encoders.check_files(path)
+    for assets in (aux, aux / "text_encoder", aux / "qwen35-tokenizer"):
+        if all((assets / name).is_file() for name in encoders.TOKENIZER_FILES):
+            encoders.config_for(assets)
+            return AutoTokenizer.from_pretrained(assets, local_files_only=True, trust_remote_code=False)
+    raise ValueError(f"请先在 {aux}/qwen35-tokenizer 放齐 Qwen 分词器及模板")
+
+
+def q2_only(specs):
+    for i in dmd2.LAYERS:
+        keys = {item[0] for item in specs[i + 1]}
+        for bank in ("gate_up", "down"):
+            if f"block.layers.{i}.mlp.moe_mlp.W_{bank}.weight_codebook_qtip" not in keys:
+                raise ValueError(f"第 {i} 层缺少 {bank} 的 QTIP 码本，新增功能只支持 2bit")
+
+
+def render(args, root, available, monitor, decoders, finish):
+    try:
+        default = (root / "nightmarket.txt").read_text().strip()
+        initial = clips.read(args.jobs, args, default)
+        seconds = args.frames / args.fps
+        t, a = sampler.lengths(seconds, args.fps)
+        samples = args.frames * int(44100 / args.fps)
+        if (t - 1) * 4 + 1 + int(args.fps == 25) != args.frames or a != math.ceil(samples / 1024):
+            raise ValueError("视频帧数与音频长度不匹配")
+        long = args.frames in (150, 186, 189)
+        gpu_cap, host_cap = (30, 82) if long else (40, 87)
+        lengths, images = {}, {}
+
+        def validate(jobs):
+            # Install nothing in the cache if any row of the batch is invalid.
+            new_images = {j.first: clips.image_rgb(j.first) for j in jobs if j.first is not None}
+            if (args.chain or new_images or any(j.previous for j in jobs)) and not (args.aux / "Wan2.2_VAE.pth").is_file():
+                raise ValueError("首帧或续接需要 --aux 目录下的 Wan2.2_VAE.pth")
+            prompts = dict.fromkeys(j.prompt for j in jobs if j.prompt not in lengths)
+            counts = {}
+            if prompts:
+                tok = tokenizer(args.aux)
+                for prompt in prompts:
+                    ids, start = text._tokens(tok, prompt)
+                    n = ids.shape[1] - start
+                    counts[prompt] = n
+            for j in jobs:
+                n = counts.get(j.prompt, lengths.get(j.prompt))
+                positions = 1590*t + a + n
+                if n > 4096 or positions > 80500:
+                    raise ValueError(f"超出提示词预算：文本 {n}，总位置 {positions}")
+            lengths.update(counts)
+            images.clear()
+            images.update(new_images)
+            for j in jobs:
+                print("JOB", j.steps, j.seed, "frames", args.frames, "fps", args.fps, "positions", 1590*t + a + lengths[j.prompt],
+                      "first", "previous" if j.previous else j.first, flush=True)
+
+        adapters = dmd2.load_cpu(args.dmd2) if args.dmd2 else None
+        validate(initial)
+        files = weights.inspect_checkpoint(args.model)
+        specs, gpu, host = loader4090.plan(files, gpu_cap, host_cap, checks={}, rolling=long)
+        q2_only(specs)
+        del specs
+        if long:
+            try:
+                for layer in ssd_down.LAYERS:
+                    ssd_down.check_direct(files[layer + 1].resolve(strict=True))
+            except OSError as error:
+                raise ValueError(f"固态盘预检失败：{error}") from error
+        print(f"ENGINE fast, GPU {gpu/G:.3f} GiB, pinned {host/G:.3f} GiB, "
+              f"SSD {len(ssd_down.LAYERS) if long else 0} GiB/step, RAM >= {93 if long else 97} GiB", flush=True)
+    except (ValueError, OSError, SyntaxError, TypeError, RecursionError) as exc:
+        raise SystemExit(f"输入预检失败：{exc}") from exc
+    if args.plan:
+        return
+
+    device = torch.device("cuda:0")
+    limit = check_capacity(available(), gpu, long, device)
+    loader4090.protect(host)
+    torch.cuda.set_per_process_memory_fraction(limit, device)
+    stream.expert_mode = "int8"
+    from backend import hm_q2  # check the accelerated kernels before loading the model
+    if long:
+        sage = hm_attention._sage(device)
+        if sage is None:
+            raise ValueError("长片和 25 fps 需要可用的 sm_89 SageAttention 2++，见 README")
+        log2 = hm_attention._check(sage, device)
+        hm_attention._state.update(sage=sage, log2=log2, strict_story=True)
+        print("SageAttention sm_89 active", flush=True)
+
+    threading.Thread(target=monitor, daemon=True).start()
+    args.output.mkdir(parents=True, exist_ok=False)
+    if args.inbox:
+        args.inbox_identity = clips.open_inbox(args.inbox)
+    states = {}
+    firsts = {}
+
+    def encode(jobs):
+        firsts.clear()
+        for path, image in images.items():
+            firsts[path] = encode_image(image, args.aux)
+        images.clear()
+        for job in jobs:
+            if job.prompt in states:
+                continue
+            gc.collect()
+            torch.cuda.empty_cache()
+            state = text.encode_text(args.aux / QWEN, job.prompt, device, roots=[args.aux])
+            if len(state) != lengths[job.prompt]:
+                raise ValueError("提示词编码长度与预检不符")
+            states[job.prompt] = state
+            margin(device)
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    encode(initial)
+    vaes = decoders(args.aux, args.model, device)
+    if adapters:
+        adapters = dmd2.transfer(adapters, device)
+    torch.cuda.empty_cache()
+    check_vram(gpu, long, device)
+    loader4090.protect(host)
+    swap = weights.Swap(16, 512, True, True, host_cap, gpu_cap)
+    boot = time.perf_counter()
+    session = loader4090.load_resident(files, device, gpu_cap, host_cap, rolling=long)
+    print("LOAD_SEC", time.perf_counter() - boot, flush=True)
+
+    def sample(job, first, warm=False):
+        steps = 1 if warm else job.steps
+        scope = fewsteps.bind(session.pipe, adapters) if job.steps == 6 else nullcontext()
+        with scope:
+            pair = sampler.sample(args.model, swap, states[job.prompt], 848, 480, seconds, args.fps, steps,
+                                  37 if warm else job.seed, device, files=files, session=session,
+                                  first_frame=first, multistep=steps == 12)
+        if first is not None and not torch.equal(pair[0][:, :1], first):
+            raise RuntimeError("首帧潜变量发生变化")
+        return pair
+
+    geometry = dict(fps=args.fps) if args.fps == 25 else {}
+
+    try:
+        probe = max(initial, key=lambda j: lengths[j.prompt])
+        finish(*sample(probe, firsts.get(probe.first), True), device, *vaes, count=args.frames, **geometry)
+        margin(device)
+        session.pipe.watch.collect("warmup")
+        lock_libraries()
+        previous = None
+        i = 0
+        for jobs in clips.batches(initial, args, default, validate):
+            if jobs is not initial:
+                encode(jobs)
+            for job in jobs:
+                first = encode_image(clips.image_rgb(previous), args.aux) if job.previous else firsts.get(job.first)
+                i += 1
+                name = args.output / f"q2-{i:02d}-{job.seed}-s{job.steps}.mp4"
+                tail = name.with_suffix(".last.png")
+                torch.cuda.reset_peak_memory_stats(device)
+                wall = time.perf_counter()
+                start = process_usage()
+                latents = sample(job, first)
+                print("SAMPLING_SEC", i, time.perf_counter()-wall, flush=True)
+                tmp, part = name.with_suffix(".tmp"), tail.with_suffix(".part")
+                try:
+                    payload = finish(*latents, device, *vaes, count=args.frames, tail=part, **geometry)
+                    del latents
+                    tmp.write_bytes(payload)
+                    del payload
+                    part.replace(tail)
+                    tmp.replace(name)
+                finally:
+                    tmp.unlink(missing_ok=True)
+                    part.unlink(missing_ok=True)
+                previous = tail
+                session.pipe.watch.report(f"muxed-{i}", start, process_usage(), name.with_suffix(".json"),
+                                          rolling=long)
+                print(name, "CLIP_SEC", time.perf_counter()-wall, "peak_GiB",
+                      torch.cuda.max_memory_allocated()/G, "reserved_GiB", torch.cuda.max_memory_reserved()/G,
+                      flush=True)
+                margin(device)
+    finally:
+        session.close()

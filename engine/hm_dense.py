@@ -179,6 +179,8 @@ def split_head(proj):
 
 
 class Glue:
+    adapter = None
+
     def __init__(self, bm=128, bn=128, bk=64, warps=8, stages=3, ffn_rows=1 << 16, exact=False, ffn=None, keep16=(), cache=32 << 20):
         self.bm, self.bn, self.bk, self.warps, self.stages, self.ffn_rows = bm, bn, bk, warps, stages, ffn_rows
         self.exact, self.keep16 = exact, set(keep16)  # 16-bit activations for every row, or only for these parts (qkv, proj, split, merge)
@@ -216,11 +218,12 @@ class Glue:
         A = self.rows(T, K, x.device)
         w, h = norm.weight.view(norm.num_modality, -1), kn.h16(x.device)
 
-        def run(a, b, kind, mode):
+        def run(a, b, kind, mode, save=keep):
             _norm_rotate[(triton.cdiv(b - a, 8),)](x, w[kind if norm.num_modality > 1 else 0].contiguous(), h, A[0] if mode == "int8" else A[2], A[1],
-                                                   x if keep is None else keep, a, b, K, 8, mode, keep is not None, num_warps=4)
+                                                   x if save is None else save, a, b, K, 8, mode, save is not None, num_warps=4)
         if both and sizes[0]:
-            run(0, sizes[0], 0, "bf16")
+            # 第一遍不能覆盖 x，视频第二遍仍需读未归一化的输入。
+            run(0, sizes[0], 0, "bf16", save=None)
         self.spread(sizes, run)
         return A
 
@@ -335,6 +338,8 @@ class Glue:
         width = (H + 2 * G) * 128
         raw = self._project(a.linear_qkv, A, sizes, x.new_empty(T, width))
         del A
+        if self.adapter is not None:
+            self.adapter.qkv.add(x, raw)
         q, k, v = x.new_empty(T, H, 128), x.new_empty(T, G, 128), x.new_empty(T, G, 128)
         half, rp = rope.shape[-1] // 2, rope.float().contiguous()
 
@@ -349,8 +354,24 @@ class Glue:
         B = self.rows(T, H * 128, dev)
         self.spread(sizes, lambda lo, hi, kind, mode: _gate_rotate[(triton.cdiv(hi - lo, 32) * (H // 2),)](
             att, gates, ctx.perm, kn.h16(dev), B[0] if mode == "int8" else B[2], B[1], lo, hi, H * 128, 32, mode, num_warps=4))
+        if self.adapter is not None:
+            low = self.adapter.proj.gated(att, ctx.perm, gates)
         del att
-        return self._project(a.linear_proj, B, sizes, x)
+        self._project(a.linear_proj, B, sizes, x)
+        if self.adapter is not None:
+            x.addmm_(low, self.adapter.proj.b.T)
+        return x
+
+    def shared_dmd2(self, module, A, sizes, x):
+        # 只拆开共享 FFN，保留 HmAI 的上行投影、下行逆旋转。门和 up 各占一半。
+        gate = module.shared_gate_up_proj
+        pair = self._project(gate, A, sizes, x.new_empty(len(x), gate.out_features))
+        q, s = module.shared_down_proj.matrix.parts
+        width = q.shape[1] * 2
+        weight = torch.empty((q.shape[0], width), dtype=torch.float16, device=x.device)
+        kn._unrotate[(q.shape[0] // 8 * (width // 256),)](
+            q, s, kn.h16(x.device), weight, width, 8, "fp16", num_warps=4)
+        self.adapter.shared(x, pair, weight)
 
     def rotate(self, y, sizes):
         T, K = y.shape

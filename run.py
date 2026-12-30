@@ -1,4 +1,4 @@
-"""Single or batched fixed-shape text-to-video inference. Use a dedicated GPU."""
+"""Single or batched audio/video inference. Use a dedicated GPU."""
 import argparse
 import gc
 import json
@@ -18,6 +18,7 @@ from safetensors.torch import load_file
 from backend import ear_vae, loader4090, lowbit4090, media, sampler, text, turbo_vaed, weights
 from backend.watch4090 import lock_libraries, process_usage
 from mux import movie
+import clips
 from backend import stream
 
 DEFAULT_ENGINE = "fast"
@@ -54,16 +55,24 @@ def decoders(aux, root, device):
     return video, audio, {k: v.clone() for k, v in stats.items()}
 
 
-def finish(video, audio, device, tv, ear, stats):
-    rows, cols = list(media._tiles(480, 256)), list(media._tiles(848, 256))
-    frames = media._render(tv, video, 12.5, device, torch.bfloat16, rows, cols, None, None)
+def finish(video, audio, device, tv, ear, stats, *, count=65, tail=None, fps=12.5):
+    width, height = 848, 480
+    samples = count * int(44100 / fps)
+    rows, cols = list(media._tiles(height, 256)), list(media._tiles(width, 256))
+    frames = media._render(tv, video, fps, device, torch.bfloat16, rows, cols, None, None)
     latent = audio.float().cpu() * stats["std"].reshape(1, 64) + stats["mean"].reshape(1, 64)
-    wave = ear(latent[None].to(device), interrupt=None).cpu()[0, :, :229320].T.contiguous().float()
-    if frames.shape != (65, 480, 848, 3) or wave.shape != (229320, 2):
+    wave = ear(latent[None].to(device), interrupt=None).cpu()[0, :, :samples].T.contiguous().float()
+    if frames.shape != (count, height, width, 3) or wave.shape != (samples, 2):
         raise ValueError("invalid output shape")
     if not torch.isfinite(wave).all() or not torch.isfinite(frames).all():
         raise ValueError("nonfinite output")
-    return movie(frames.mul_(255).round_().byte().numpy(), wave.numpy())
+    rgb = frames.mul_(255).round_().byte().numpy()
+    if tail is not None:
+        from PIL import Image
+        Image.fromarray(rgb[-1]).save(tail, format="PNG")
+    if fps == 25:
+        return movie(rgb, wave.numpy(), fps=25)
+    return movie(rgb, wave.numpy())
 
 
 def available():
@@ -88,7 +97,15 @@ def _render():
     ap.add_argument("--plan", action="store_true", help="only inspect headers and budgets on CPU")
     ap.add_argument("--engine", choices=ENGINES, default=DEFAULT_ENGINE,
                     help="legacy, fast (INT8 experts) or bf16 (BF16 experts). Default: %(default)s. Both accelerated modes try SageAttention.")
+    clips.add_options(ap)
     args = ap.parse_args()
+    try:
+        opt_in = clips.configure(args)
+    except (ValueError, OSError) as exc:
+        ap.error(str(exc))
+    if opt_in:
+        from extended import render
+        return render(args, HERE, available, monitor, decoders, finish)
     stream.expert_mode = ENGINES[args.engine]
     if stream.expert_mode is not None:
         from backend import hm_q2
@@ -102,6 +119,8 @@ def _render():
     if available() < 97:
         raise MemoryError("启动前至少需要 97 GiB 可用系统内存。")
     loader4090.protect(host)
+    if torch.cuda.mem_get_info(torch.device("cuda:0"))[0] < gpu + 5.6 * 2**30:
+        raise MemoryError("Insufficient CUDA workspace: 16 步默认档显存不足")
     threading.Thread(target=monitor, daemon=True).start()
     args.output.mkdir(parents=True, exist_ok=False)
     device = torch.device("cuda:0")

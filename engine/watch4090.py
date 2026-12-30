@@ -71,7 +71,7 @@ class Watch:
         except OSError as exc:
             if self.issue is None:self.issue=str(exc)
 
-    def report(self,stage,begin,end,path):
+    def report(self,stage,begin,end,path,*,rolling=False):
         self.collect(stage)
         try:self.check_detached(stage)
         except OSError as exc:
@@ -82,6 +82,8 @@ class Watch:
         result=dict(stage=stage,process_read_bytes=reads,major_faults=faults,
                     shard_watch_clear=self.issue is None,shard_error=self.issue,
                     verdict='零读盘验收通过' if clean else '零读盘验收不通过')
+        if rolling:
+            result.update(watch_scope="non-rolling shards", verdict="长片按步轮换，详见 SSD_STEP")
         data=json.dumps(result,ensure_ascii=False)
         print(data,flush=True)
         tmp=path.with_suffix('.json.tmp')

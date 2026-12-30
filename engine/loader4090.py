@@ -79,7 +79,7 @@ def header(path,check=None):
             pos+=end-start
         if pos!=os.fstat(f.fileno()).st_size:raise ValueError(path)
 
-def plan(files,gpu_gib,host_gib,*,checks=None):
+def plan(files,gpu_gib,host_gib,*,checks=None,rolling=False):
     if len(files)!=41 or len(set(files))!=41:raise ValueError('Expected 41 distinct ordered files')
     if any(path.name!=f'model-{i:05d}-of-00041.safetensors' for i,path in enumerate(files,1)):
         raise ValueError('Shards out of order')
@@ -104,6 +104,16 @@ def plan(files,gpu_gib,host_gib,*,checks=None):
             else:
                 s[-1]='host'
                 host+=s[4]
+    if rolling:
+        from . import ssd_down as sd
+        if (gpu_gib,host_gib)!=(30,82):
+            raise ValueError("189 帧和 25 fps 须使用 30 GiB 权重预算和 82 GiB 锁页预算")
+        sd.place(specs)
+        slots=sd.SLOTS
+        gpu=sum(s[4] for group in specs for s in group if s[-1]=='gpu')
+        host=sum(s[4] for group in specs for s in group if s[-1]=='host')+slots*G
+        if host!=82*G:
+            raise ValueError("轮换计划未达到 82 GiB")
     if host>host_gib*G or gpu>gpu_gib*G:
         raise MemoryError(f'Model needs {gpu/G:.4f} GiB GPU + {host/G:.4f} GiB pinned')
     return specs,gpu,host
@@ -141,6 +151,8 @@ class Session:
         try:self.pipe.finish()
         finally:
             if self.pipe.watch is not None:self.pipe.watch.close()
+            if getattr(self.pipe,"rolling",None) is not None:
+                self.pipe.rolling.close()
             self.pipe.ready=False
             self.pipe.handles.clear()
 
@@ -152,13 +164,23 @@ def exact(f,view,digest):
         view=view[size:]
 
 @torch.inference_mode()
-def load_resident(files,device,gpu_gib=40,host_gib=87):
+def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
     files=tuple(map(Path,files))
     checks={}
-    specs,gpu,host=plan(files,gpu_gib,host_gib,checks=checks)
+    specs,gpu,host=plan(files,gpu_gib,host_gib,checks=checks,rolling=rolling)
     device=torch.device(device)
-    if torch.cuda.mem_get_info(device)[0]<gpu+5.6*G:raise MemoryError('Insufficient CUDA workspace')
-    pipe=Resident(device)
+    if rolling:
+        from . import ssd_down as sd
+        if torch.cuda.mem_get_info(device)[0]<gpu+15*G:
+            raise MemoryError("Insufficient CUDA workspace for 189 frames or 25 fps")
+        pipe=sd.Pipe(device)
+        layers,count=sd.LAYERS,sd.SLOTS
+        protect(G*count)
+        slots=[torch.empty(G,dtype=torch.uint8,pin_memory=True) for _ in range(count)]
+        records={}
+    else:
+        if torch.cuda.mem_get_info(device)[0]<gpu+5.6*G:raise MemoryError('Insufficient CUDA workspace')
+        pipe=Resident(device)
     pipe.gpu,pipe.host=gpu,host
     scratch=torch.empty(16<<20,dtype=torch.uint8,pin_memory=True)
     view=memoryview(scratch.numpy())
@@ -170,6 +192,16 @@ def load_resident(files,device,gpu_gib=40,host_gib=87):
             f.seek(group[0][3])
             for key,shape,dtype,offset,size,tier in group:
                 if f.tell()!=offset:raise ValueError(path)
+                if tier=='ssd':
+                    slot=slots[len(records)%count]
+                    if size!=G or dtype!=torch.uint8 or not slot.is_pinned():
+                        raise ValueError(key)
+                    raw_view=memoryview(slot.numpy())
+                    exact(f,raw_view,check.digest)
+                    records[i]=sd.Range(path.resolve(strict=True),offset,check.identity,hashlib.sha256(raw_view).digest())
+                    h.values[key]=slot.view(shape)
+                    os.posix_fadvise(f.fileno(),offset,size,os.POSIX_FADV_DONTNEED)
+                    continue
                 if tier=='host':protect(size)
                 tensor=torch.empty(shape,dtype=dtype,device=device if tier=='gpu' else 'cpu',
                                    pin_memory=True if tier=='host' else False)
@@ -190,7 +222,12 @@ def load_resident(files,device,gpu_gib=40,host_gib=87):
                 h.bank(f'block.layers.{i}.mlp.moe_mlp.W_{name}',(4096,n,k))
     torch.cuda.synchronize(device)
     if os.getenv("MAGI_LOCK_LIBS")=="1":lock_libraries()
-    pipe.watch=Watch(files)
+    watched = [f for i, f in enumerate(files, -1) if i not in layers] if rolling else files
+    pipe.watch=Watch(watched)
     pipe.watch.check_detached("loaded")
+    if rolling:
+        if tuple(records)!=layers:
+            raise RuntimeError("固态盘轮换分片清单不符")
+        pipe.rolling=sd.Rolling(records,[memoryview(slot.numpy()) for slot in slots],view,pipe.stream.synchronize)
     pipe.ready=True
     return Session(pipe,files)
