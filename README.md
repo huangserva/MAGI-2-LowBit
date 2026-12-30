@@ -167,7 +167,7 @@ bash render.sh --model "$MODEL"
 | `--steps 8` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 | `--steps 6` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 
-动作密集时建议先试 8 步，追求出片速度用 6 步。两档在 12.5 和 25 fps 下都支持文生视频、首帧与续接。
+今晚一组打斗画面里 8 步在贴身快打处更清楚，其他地方差别小，先用自己的画面试。求快用 6 步。6 步和 8 步均可选 12.5 或 25 fps、首帧与续接。**8 步实测过 12.5 fps 的 65 帧和 25 fps 的 150 帧。189 帧和 186 帧的 8 步、所有 8 步续接均未实测。**
 
 **6 步和 8 步用的 LoRA 是 Alissonerdx 的半成品（WIP），仅限非商用。** 请先阅读[作者说明](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)和 [MAGI Model Community License Agreement v1.0](LICENSE)，自行从作者处[下载新版 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors)，存放在仓库外。程序不下载、不分发、不合并到主权重，拒绝同名旧版。文件为 113,280,072 字节，SHA-256 为 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`。
 
@@ -190,7 +190,7 @@ bash render.sh --model "$MODEL"
 | 150 / 25 | 4 | 189.55 秒 | 平均 30.27 秒 | 38.88 GiB |
 | 186 / 25 | 2 | 249.82 秒 | 平均 39.94 秒 | 40.42 GiB |
 
-189 帧两轮装载校验约 120 至 183 秒，预热约 48 至 51 秒。25 fps 两次有效装载约 122 和 227 秒。快动作会糊，续接可能出现色调变重、纹理丢失。一次 25 fps 试验中，掀翻的桌子在片尾自行复原。建议检查尾部再决定续接位置。
+189 帧两轮装载校验约 120 至 183 秒，预热约 48 至 51 秒。25 fps 两次有效装载约 122 和 227 秒。**25 fps 的 12 步尚未验证。** 快动作会糊，续接可能出现色调变重、纹理丢失。一次 25 fps 试验中，掀翻的桌子在片尾自行复原。建议检查尾部再决定续接位置。
 
 **6 步和 8 步同题实测。** 另一组动作片段使用同一台机器和试验版引擎，848×480、25 fps，种子 42。同段固定首帧、提示词、2bit 权重和 v3 g0042 强度 1.0。六条各跑一次，两档从采样到落盘分别合计 925.41 秒和 1213.01 秒，8 步多用约 31%。表内其余帧数只用于实验，当前命令在 25 fps 下只接受 150 或 186 帧。
 
@@ -218,14 +218,14 @@ bash render.sh --model "$MODEL"
 
 ```bash
 LORA="$HOME/models/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors"
-opts=(--model "$MODEL" --steps 8 --dmd2 "$LORA" --frames 189 --jobs story.json)
+opts=(--model "$MODEL" --steps 6 --dmd2 "$LORA" --frames 189 --jobs story.json)
 CUDA_VISIBLE_DEVICES="" python -I run.py "${opts[@]}" --plan
 bash render.sh "${opts[@]}" --inbox inbox --idle-seconds 120
 ```
 
 要一次生成 6 秒原生 25 fps，把上例的 `--frames 189` 换成 `--fps 25 --frames 150`。
 
-`--plan` 在 CPU 核对清单、首图、LoRA、实际分词长度、分片布局和长片直接读取能力，打印内存预算。正式启动时另查实际内存、显存和长片注意力扩展。每条文本编码最多 4096 个位置，音视频和文本合计最多 80500 个位置。每条可用 `steps` 覆盖批次步数。例如 `{"steps":8}` 会使用 8 步。若要在本批次或运行时追加的任务中使用 6 或 8 步，须在启动时传入 `--dmd2`，并让首批任务至少包含一条 6 或 8 步任务。两档可以混排，12 和 16 步不挂补丁。
+`--plan` 在 CPU 核对清单、首图、LoRA、实际分词长度、分片布局和长片直接读取能力，打印内存预算。正式启动时另查实际内存、显存和长片注意力扩展。每条文本编码最多 4096 个位置，音视频和文本合计最多 80500 个位置。只传 `--jobs` 时沿用原入口，清单仅接受 `prompt` 和 `seed`。要用 `steps`、`first_frame` 或 `previous`，请加 `--steps 16` 启用多段入口，单条的 `steps` 会覆盖命令行默认值。例如清单含 `{"steps":8}` 时可传 `--steps 16 --dmd2 "$LORA"`。若要在本批次或运行时追加的任务中使用 6 或 8 步，须在启动时传入 `--dmd2`，并让首批任务至少包含一条 6 或 8 步任务。两档可以混排，12 和 16 步不挂补丁。
 
 也可以用 `--first-frame open.png` 指定第一条的首图，用 `--chain` 让后续所有片段续接。不要与同一条的首图字段重复指定。新增入口在每条 MP4 旁保留封装前的 RGB 末帧 `.last.png` 和审计记录 `.json`。续接时把这张无损 PNG 编码为下一段的首帧条件，每步固定该潜变量。各段分别输出，声音独立生成。
 
@@ -329,7 +329,7 @@ This unofficial modification based on MAGI-2 quantizes only the routed experts i
 
 On one 48 GB RTX 4090, we ran three prompts (noodles, Mandarin dialogue and bilingual signs) at 848×480, 65 frames, 16 steps each, seed 42. With INT8 experts and SageAttention 2++, the 48 steps averaged 10.9 seconds and the slowest took 11.0 seconds. The original engine averaged about 25.5 seconds per step on the noodle clip. Loading and verifying the weights from a mechanical drive took about 745 seconds. Peak PyTorch GPU memory was 43.2 GiB. You need at least 97 GiB of available system RAM before starting.
 
-**Optional Q2 fast modes.** The default is 16 steps at 12.5 fps. Use `--steps 12` for text-only sampling without an adapter. For dense action try `--steps 8 --dmd2 PATH`. For faster previews use `--steps 6 --dmd2 PATH`. Both require you to obtain [Alissonerdx’s external DMD2 v3 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors) separately. This work in progress is for non-commercial use under the [MAGI Model Community License Agreement v1.0](LICENSE). We do not redistribute it. Check for 113,280,072 bytes and SHA-256 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`. The [author](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md) does not specify the training frame rate.
+**Optional Q2 fast modes.** The default is 16 steps at 12.5 fps. Use `--steps 12` for text-only sampling without an adapter. In one fight test, `--steps 8 --dmd2 PATH` made close-range strikes clearer, with little difference elsewhere. Try your own footage. For faster previews use `--steps 6 --dmd2 PATH`. Eight steps have been tested at 65 frames (12.5 fps) and 150 frames (25 fps) among the supported lengths. Eight-step runs at 189 or 186 frames, all eight-step continuations and 12 steps at 25 fps remain untested. Both require you to obtain [Alissonerdx’s external DMD2 v3 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors) separately. This work in progress is for non-commercial use under the [MAGI Model Community License Agreement v1.0](LICENSE). We do not redistribute it. Check for 113,280,072 bytes and SHA-256 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`. The [author](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md) does not specify the training frame rate.
 
 `--frames 189` at 12.5 fps and `--fps 25` with 150 or 186 frames require at least 93 GiB of available system RAM, a local SSD supporting Linux `O_DIRECT` (about 16 GiB read per step) and SageAttention 2++ on sm_89. At 25 fps the decoder repeats the final frame once. On a single 48 GB RTX 4090, six-step prototypes averaged 261, 190 and 250 seconds respectively from sampling to MP4, with sampled board peaks of 40.8, 38.9 and 40.4 GiB. Fast motion may blur and scene continuity may fail. The new 65-frame layout with 86 GiB pinned has yet to be tested at 6, 8 or 12 steps on hardware.
 

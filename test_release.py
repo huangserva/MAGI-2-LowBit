@@ -158,6 +158,16 @@ class Release(unittest.TestCase):
         with patch.object(dmd2,"SIZE",4), self.assertRaisesRegex(ValueError,"SHA-256"):
             dmd2.load_cpu(short)
 
+    def test_jobs_without_extended_options(self):
+        path = self.path / "jobs.json"
+        for row in ({"steps":8}, {"steps":12}, {"first_frame":"open.png"}, {"previous":True}):
+            path.write_text(json.dumps([{},row]))
+            with self.subTest(row=row), patch.object(sys, "argv",
+                    ["run.py","--model","model","--jobs",str(path),"--plan"]), \
+                 patch.object(run.weights,"inspect_checkpoint",side_effect=AssertionError("model opened")), \
+                 contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(SystemExit,"清单.*--steps 16.*--dmd2"):
+                run.main()
+
     def test_eight_only(self):
         path = self.path / "jobs.json"
         path.write_text('[{"steps":8}]')

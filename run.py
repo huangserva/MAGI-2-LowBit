@@ -28,6 +28,10 @@ ENGINES = {"legacy": None, "fast": "int8", "bf16": "bf16"}
 def jobs(path):
     default = (HERE / "nightmarket.txt").read_text().strip()
     items = json.loads(path.read_text()) if path else [{}]
+    if isinstance(items, list) and any(
+            isinstance(row, dict) and row.keys() & {"steps", "first_frame", "previous"} for row in items):
+        raise SystemExit("清单含 steps、first_frame 或 previous，请在命令行加 --steps 16 启用 fast 多段入口。"
+                         "每条 steps 仍以清单为准，含 6 或 8 步时还须加 --dmd2 外置补丁路径。")
     if not isinstance(items, list) or not 1 <= len(items) <= 3:
         raise ValueError("provide a JSON list of one to three jobs")
     queue = []
