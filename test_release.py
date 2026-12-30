@@ -282,13 +282,13 @@ class Release(unittest.TestCase):
             self.assertEqual(count,frames)
             self.assertEqual(geometry.get("fps", 12.5),fps)
             if tail:
-                Image.new("RGB",(848,480),"blue").save(tail,format="PNG")
+                Image.new("RGB",(848,480),(0,0,len(calls))).save(tail,format="PNG")
                 if len(calls)==2:
                     (box/"001.json").write_text('[{"prompt":"extra","steps":8,"previous":true}]')
                 if len(calls)==6:
                     # The inbox copy is re-encoded under a new name.
-                    Image.new("RGB",(848,480),"blue").save(box/"copy.png",compress_level=1)
-                    (box/"002.json").write_text('[{"prompt":"extra","steps":8,"first_frame":"copy.png"}]')
+                    Image.new("RGB",(848,480),(0,0,6)).save(box/"copy.png",compress_level=1)
+                    (box/"002.json").write_text('[{"prompt":"extra","steps":8,"first_frame":"copy.png","seed":42}]')
                 if len(calls)==7:
                     (box/"stop").touch()
             return b"mock"
@@ -342,6 +342,7 @@ class Release(unittest.TestCase):
             audits = [json.loads(row) for row in (out/"seed-audit.jsonl").read_text().splitlines()]
             self.assertEqual([a["effective"] for a in audits], seeds[1:])
             self.assertEqual(audits[-1]["sources"][-1],dict(clip=5,seed=43))
+            self.assertEqual(audits[-1]["ancestor_seeds"],[42,43])
             self.assertFalse(audits[-1]["previous"])
             self.assertEqual(audits[-1]["first_rgb_sha256"],audits[-2]["tail_rgb_sha256"])
             self.assertTrue((out/"q2-06-44-s8.mp4").exists())
@@ -364,7 +365,8 @@ class Release(unittest.TestCase):
         for force, expected in ((False,43),(True,42)):
             with contextlib.redirect_stderr(io.StringIO()) as msg:
                 chosen, rec = extended.seed_decision(manual,first,17,[(1,42)],force,2)
-            self.assertIn("与首图来源相同",msg.getvalue())
+            self.assertIn("过饱和",msg.getvalue())
+            self.assertEqual(msg.getvalue().count("警告"),1)
             self.assertIn("--force-same-seed",msg.getvalue())
             self.assertEqual(chosen.seed,expected)
             self.assertEqual(rec["effective"],expected)
@@ -372,20 +374,54 @@ class Release(unittest.TestCase):
             self.assertEqual(abs(rec["correlation_effective"]) >= .05,force)
             self.assertEqual(manual.seed,42)
 
+    def test_no_standalone_force(self):
+        for engine in ("fast","legacy","bf16"):
+            opt = args("--force-same-seed")
+            opt.engine = engine
+            with self.assertRaisesRegex(ValueError,"不能单独使用"):
+                clips.configure(opt)
+
+    def test_seed_history(self):
+        j = clips.Job("test",42,8,None,True)
+        chosen, audit = extended.seed_decision(j,None,17,[(2,41)],False,3,{42,41})
+        self.assertEqual(chosen.seed,43)
+        self.assertEqual(audit["ancestor_seeds"],[41,42])
+        with contextlib.redirect_stderr(io.StringIO()) as msg:
+            j = clips.Job("test",42,8,None,True,True)
+            chosen, _ = extended.seed_decision(j,None,17,[(2,43)],False,3,{42,43})
+            self.assertEqual(chosen.seed,44)
+            self.assertIn("重复",msg.getvalue())
+        self.assertEqual(extended.seed_decision(j,None,17,[],False,4)[0].seed,42)
+
     def test_external_seed_warning(self):
-        job = clips.Job("text",42,8,Path("open.png"),False)
         state = torch.get_rng_state()
         for frames,fps in ((65,12.5),(134,25),(150,25),(186,25),(189,12.5)):
             t = sampler.lengths(frames/fps,fps)[0]
-            first = -sampler._noise((48,t,30,53),42,"base_video","cpu")[:, -1:]
-            with contextlib.redirect_stderr(io.StringIO()) as msg:
-                chosen, rec = extended.seed_decision(job,first,t,[],False,1)
-            self.assertIn("建议换种子",msg.getvalue())
-            self.assertEqual(chosen,job)
-            self.assertAlmostEqual(rec["correlation_effective"],-1)
-            self.assertLess(abs(extended.tail_correlation(first,t,43)),.05)
-            self.assertIsNone(extended.tail_correlation(torch.zeros_like(first),t,42))
+            noise = sampler._noise((48,t,30,53),42,"base_video","cpu")
+            for grid, explicit, force in ((t-1,False,False),(t-2,True,False),(8,False,True)):
+                first = -noise[:,grid:grid+1]
+                job = clips.Job("text",42,8,Path("clip.last.png"),False,explicit)
+                with contextlib.redirect_stderr(io.StringIO()) as msg:
+                    chosen, rec = extended.seed_decision(job,first,t,[],force,1)
+                self.assertEqual(msg.getvalue().count("警告"),1)
+                self.assertEqual(chosen.seed,42 if force else 43)
+                self.assertEqual(rec["grid_requested"],grid)
+                self.assertAlmostEqual(rec["correlation_requested"],-1)
+                if not force:
+                    self.assertEqual(rec["rule"],"correlation_derived")
+                    self.assertLess(abs(rec["correlation_effective"]),extended.CORRELATION_LIMIT)
+            self.assertEqual(extended.noise_peak(torch.zeros_like(first),t,42),(None,None))
         self.assertTrue(torch.equal(torch.get_rng_state(),state))
+
+    def test_weak_correlation_and_retry(self):
+        j = clips.Job("text",42,8,Path("external.png"),False)
+        first = torch.zeros(48,1,30,53)
+        with patch.object(extended,"noise_peak",side_effect=[(.038,8),(-.025,15),(.003,2)]), \
+             contextlib.redirect_stderr(io.StringIO()):
+            chosen, rec = extended.seed_decision(j,first,17,[],False,1)
+        self.assertEqual((chosen.seed,rec["correlation_retries"],rec["grid_effective"]),(44,2,2))
+        with patch.object(extended,"noise_peak",return_value=(.04,2)), self.assertRaisesRegex(ValueError,"16"):
+            extended.seed_decision(j,first,17,[],False,1)
 
     def test_memory(self):
         with self.assertRaisesRegex(MemoryError,"93 GiB"):

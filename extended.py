@@ -53,44 +53,63 @@ def encode_image(image, aux):
     return latent
 
 
-# Measured on a small number of continuations. This is a warning, not a classifier.
-CORRELATION_LIMIT = 0.05
+# 76,320 independent Gaussian entries give a null standard deviation of ~0.00362.
+# 0.025 is ~6.9 standard deviations per grid, including when scanning 48 grids.
+CORRELATION_LIMIT = 0.025
 
 
 def pixel_hash(image):
     return hashlib.sha256(image.tobytes()).hexdigest()
 
 
-def tail_correlation(first, t, seed):
-    """Pearson r over all 48×30×53 entries, using the sampler's private CPU generator."""
-    # Draw the full grid: each channel's tail starts at a different offset for each t.
-    noise = sampler._noise((48, t, 30, 53), seed, "base_video", torch.device("cpu"))
+def noise_peak(first, t, seed):
+    """Largest absolute Pearson correlation, keeping its sign and time index."""
     x = first[:, 0].flatten().double()
-    y = noise[:, -1].flatten().double()
-    x -= x.mean()
-    y -= y.mean()
-    scale = x.norm() * y.norm()
-    return float(x.dot(y) / scale) if scale else None
+    x = x - x.mean()
+    scale = x.norm()
+    if not scale:
+        return None, None
+    noise = sampler._noise((48, t, 30, 53), seed, "base_video", torch.device("cpu"))
+    y = noise.transpose(0, 1).reshape(t, -1).double()
+    y -= y.mean(dim=1, keepdim=True)
+    scores = (y @ x) / (y.norm(dim=1) * scale)
+    grid = int(scores.abs().argmax())
+    return float(scores[grid]), grid
 
 
-def seed_decision(job, first, t, sources, force, index):
-    seed, rule = clips.continuation_seed(job, sources, force)
-    before = after = None
+def seed_decision(job, first, t, sources, force, index, ancestors=()):
+    used = set(ancestors).union(s for _, s in sources)
+    seed, rule = clips.continuation_seed(job, sources, force, ancestors)
+    if force and first is not None:
+        rule = "forced"
+    before = after = grid_before = grid_after = None
+    attempts = 0
     if first is not None:
-        before = tail_correlation(first, t, job.seed)
-        after = before if seed == job.seed else tail_correlation(first, t, seed)
-    if (force or job.explicit_seed) and any(s == job.seed for _, s in sources):
+        before, grid_before = noise_peak(first, t, job.seed)
+        after, grid_after = (before, grid_before) if seed == job.seed else noise_peak(first, t, seed)
+        while not force and after is not None and abs(after) >= CORRELATION_LIMIT:
+            if attempts >= 16:
+                raise ValueError("连续 16 个候选种子均与首图相关，请更换首图或指定其他种子")
+            attempts += 1
+            used.add(seed)
+            seed = clips.next_seed(seed, used)
+            after, grid_after = noise_peak(first, t, seed)
+            rule = "correlation_derived"
+    repeat = job.seed in used and (job.explicit_seed or force)
+    high = before is not None and abs(before) >= CORRELATION_LIMIT
+    if repeat or high or attempts:
+        reason = f"第 {grid_before} 格噪声与首图相关系数 {before:.5f}" if high else "与续接链已用种子重复"
+        if attempts and not high:
+            reason += "，派生噪声也与首图相关"
         action = "按 --force-same-seed 照用" if force else f"已改用 {seed}，可用 --force-same-seed 照用原值"
-        print(f"警告：第 {index} 段种子 {job.seed} 与首图来源相同，尾格噪声可能与首图相关，"
-              f"导致片尾回跳、过饱和。{action}。", file=sys.stderr, flush=True)
-    if after is not None and abs(after) >= CORRELATION_LIMIT:
-        print(f"警告：第 {index} 段首图与尾格噪声相关系数 {after:.5f}，"
-              f"有片尾回跳、过饱和风险。当前种子 {seed}，建议换种子。", file=sys.stderr, flush=True)
+        print(f"警告：第 {index} 段请求种子 {job.seed}，{reason}，可能导致片段回跳、过饱和。"
+              f"{action}。", file=sys.stderr, flush=True)
     return replace(job, seed=seed), dict(
         clip=index, requested=job.seed, explicit=job.explicit_seed, effective=seed,
         rule=rule, force=force, sources=[dict(clip=i, seed=s) for i, s in sources],
+        ancestor_seeds=sorted(set(ancestors)), correlation_retries=attempts,
         latent_frames=t, correlation_requested=before, correlation_effective=after,
-        correlation_threshold=CORRELATION_LIMIT)
+        grid_requested=grid_before, grid_effective=grid_after, correlation_threshold=CORRELATION_LIMIT)
 
 
 def tokenizer(aux):
@@ -150,7 +169,7 @@ def render(args, root, available, monitor, decoders, finish):
             images.update(new_images)
             for j in jobs:
                 print("JOB", j.steps, j.seed, "frames", args.frames, "fps", args.fps, "positions", 1590*t + a + lengths[j.prompt],
-                      "first", "previous" if j.previous else j.first, flush=True)
+                      "first", "previous" if j.previous else j.first, "seed_requested", j.seed, flush=True)
 
         adapters = dmd2.load_cpu(args.dmd2) if args.dmd2 else None
         validate(initial)
@@ -193,6 +212,7 @@ def render(args, root, available, monitor, decoders, finish):
     firsts = {}
     image_hashes = {}
     tails = {}
+    histories = {}
 
     def encode(jobs):
         firsts.clear()
@@ -258,7 +278,9 @@ def render(args, root, available, monitor, decoders, finish):
                 else:
                     first = firsts.get(job.first)
                     source = image_hashes.get(job.first)
-                job, audit = seed_decision(job, first, t, tails.get(source, ()), args.force_same_seed, i)
+                sources = tails.get(source, ())
+                ancestors = set().union(*(histories[k] for k, _ in sources))
+                job, audit = seed_decision(job, first, t, sources, args.force_same_seed, i, ancestors)
                 audit.update(first_rgb_sha256=source, previous=job.previous, frames=args.frames, fps=args.fps)
                 print("SEED", json.dumps(audit), flush=True)
                 name = args.output / f"q2-{i:02d}-{job.seed}-s{job.steps}.mp4"
@@ -282,6 +304,7 @@ def render(args, root, available, monitor, decoders, finish):
                     part.unlink(missing_ok=True)
                 # Retain the exact decoded pixels, even if a consumer moves the PNG.
                 key = pixel_hash(previous)
+                histories[i] = ancestors | {job.seed}
                 tails.setdefault(key, []).append((i, job.seed))
                 audit.update(output=name.name, tail_rgb_sha256=key)
                 with (args.output / "seed-audit.jsonl").open("a", encoding="utf-8") as log:

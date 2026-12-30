@@ -68,8 +68,10 @@ def read_regular(path, limit):
 
 
 def configure(args):
-    if not args.force_same_seed and not args.chain and all(x is None for x in (
+    if not args.chain and all(x is None for x in (
             args.fps, args.steps, args.frames, args.dmd2, args.first_frame, args.inbox, args.idle_seconds)):
+        if args.force_same_seed:
+            raise ValueError("--force-same-seed 不能单独使用，请配合 --steps、--first-frame 或 --chain")
         return False
     if args.engine != "fast":
         raise ValueError("新增参数仅支持 --engine fast")
@@ -104,19 +106,23 @@ class Job:
     explicit_seed: bool = False
 
 
-def continuation_seed(job, sources, force):
+def next_seed(seed, used):
+    seed = (seed + 1) % (1 << 64)
+    while seed in used:
+        seed = (seed + 1) % (1 << 64)
+    return seed
+
+
+def continuation_seed(job, sources, force, ancestors=()):
     """Sources are (clip number, effective seed) pairs with identical tail pixels."""
     if not sources:
         return job.seed, "independent"
-    used = {seed for _, seed in sources}
+    used = set(ancestors).union(seed for _, seed in sources)
     if force:
         return job.seed, "forced"
     if job.explicit_seed and job.seed not in used:
         return job.seed, "explicit"
-    seed = sources[-1][1]
-    while seed in used:
-        seed = (seed + 1) % (1 << 64)
-    return seed, "derived"
+    return next_seed(sources[-1][1], used), "derived"
 
 
 def read(path, args, default, offset=0):

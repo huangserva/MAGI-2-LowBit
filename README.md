@@ -150,7 +150,7 @@ bash render.sh --model "$MODEL"
 | `--steps 8` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 | `--steps 6` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 
-我实测的一组打斗画面里 8 步在贴身快打处更清楚，其他地方差别小，先用自己的画面试。求快用 6 步。6 步和 8 步均可选 12.5 或 25 fps、首帧与续接。**8 步实测过 12.5 fps 的 65 帧和 25 fps 的 150 帧。189 帧和 186 帧的 8 步、所有 8 步续接均未实测。**
+我实测的一组打斗画面里 8 步在贴身快打处更清楚，其他地方差别小，先用自己的画面试。求快用 6 步。6 步和 8 步均可选 12.5 或 25 fps、首帧与续接。**8 步实测过 12.5 fps 的 65 帧和 25 fps 的 150 帧。65 帧的 8 步手动换种续接已实测。189 帧和 186 帧的 8 步以及自动换种续接仍待真机验证。**
 
 **6 步和 8 步用的 LoRA 是 Alissonerdx 的半成品（WIP），仅限非商用。** 请先阅读[作者说明](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)和 [MAGI Model Community License Agreement v1.0](LICENSE)，自行从作者处[下载新版 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors)，存放在仓库外。程序不下载、不分发、不合并到主权重，拒绝同名旧版。文件为 113,280,072 字节，SHA-256 为 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`。
 
@@ -216,10 +216,10 @@ bash render.sh "${opts[@]}" --inbox inbox --idle-seconds 120
 
 同长度续接时，上一段的末帧可能与新一段的尾格噪声相关。在一组 65 帧的炒面试验中，42 接 42 的最后 8 帧出现动作回跳和过饱和。8 步和不挂补丁的 16 步都能复现。改为 42 接 43 或 43 接 42 后，这组试验没有出现同类异常。换种子也会改变动作和声音，请检查接缝和片尾。
 
-- 上例第一段用 42，第二段省略种子，自动用 43。适用于 `previous`、`--chain`，也适用于同一次装载中与已出片段末帧 RGB 字节相同的首图，包括改名或重新保存的无损 PNG。
-- 手填不同的种子会保留。省略种子或与来源种子相同，程序从最近一条匹配来源的实际种子加一开始，按无符号 64 位回绕，跳过同图所有已知来源的种子。手填相同种子会收到提醒。复现实验时可加 `--force-same-seed`，整批照用清单值，未填为 42。
-- 单独传入的外部首图若匹配不到本批尾图，保留原种子。正式采样前，在 CPU 上计算首图潜变量与尾格初始噪声的皮尔逊相关系数。绝对值达到 0.05 会提醒换种子。这是少量样本上的经验阈值，不能保证识别所有回跳。`--plan` 只列请求值，运行时才能检查实际图像的潜变量。
-- 新入口输出目录的 `seed-audit.jsonl` 每条记录请求与实际种子、选种规则、首图来源、像素摘要和换种前后的相关系数。文件名用实际种子。独立文生任务互不影响。
+- 同批使用 `previous`、`--chain` 或与本批已完成片段末帧 RGB 字节相同的 PNG，省略种子时，从最近来源的实际种子加一开始，跳过整条续接链用过的种子。上例第二段通常会用 43。手填祖先用过的种子也会提醒并改号。
+- 所有首图在正式采样前都做同样的 CPU 检查，包括新进程从磁盘读回的 `.last.png`。计算首图潜变量与每一格初始噪声的皮尔逊相关系数。最大绝对值达到 0.025 时会提醒，按无符号 64 位逐一递增，跳过链中已用种子，至多检查 16 个替代种子。仍找不到低相关值时终止。手填和省略种子都执行这条规则。未匹配到同批来源的外图默认从 42 或手填值开始。
+- 每格有 76320 个数。独立高斯噪声下相关系数标准差约 0.00362。用一张真实尾图对照 200 个其他种子，每个扫 48 格，最大绝对值为 0.014。同种子、同长度的两张尾图分别达到 0.186 和 0.111。0.025 约为 6.9 倍标准差，用于识别相关噪声，不能据此预测成片是否一定会回跳。
+- 需要照用清单种子时，在多段入口加 `--force-same-seed`，仍会提醒，未填值照用 42。此开关不能单独传。`--plan` 只列请求值。正式运行在 `seed-audit.jsonl` 记录请求和实际种子、同批来源与祖先种子、换种规则、换种前后相关系数峰值及格号。输出文件名用实际种子。独立文生任务不换种。
 
 ### 运行中追加
 
@@ -232,7 +232,7 @@ mv inbox/001.part inbox/001.json
 
 启动清单处理完后，按三位数字文件名顺序接收后续清单。追加首图须先放入收件目录，清单只写文件名。每个清单先整批校验，处理期间标为 `.running`，写完改为 `.done`，输入错误改为 `.rejected` 并打印原因。总计最多 10 条。队列耗尽默认等 30 秒，可设 1 至 3600 秒。创建 `inbox/stop` 可在当前清单结束后停止接收。
 
-如果进程中断，`.running` 表示该清单可能只完成了一部分。`.tmp` 和 `.last.part` 是未提交的 MP4、尾帧临时文件。程序会在普通写出异常时清理临时文件，强制退出或目录不可写时可能留下它们。确认进程已退出后，先核对已写完的 MP4 和尾帧，再把未完成的条目放入新清单，使用新的输出目录和收件目录。程序不会自动续跑。
+如果进程中断，`.running` 表示该清单可能只完成了一部分。`.tmp` 和 `.last.part` 是未提交的 MP4、尾帧临时文件。程序会在普通写出异常时清理临时文件，强制退出或目录不可写时可能留下它们。确认进程已退出后，先核对已写完的 MP4 和尾帧，再把未完成的条目放入新清单，使用新的输出目录和收件目录。程序不会自动续跑。跨进程续接请将上一段的 `.last.png` 填入新清单的 `first_frame`。同批祖先记录不会跨进程继承，相关性检查仍生效。
 
 ## 2bit 推理引擎选项
 
@@ -315,15 +315,17 @@ python -I quant/pack.py --bf16 bf16 --int4 int4 --output rebuilt
 
 ## English
 
-This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The existing samples and speed measurements use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. Work on 1-bit and mixed builds is tracked in [1bit/](1bit/README.md). The complete 2-bit weights are on both ModelScope and Hugging Face.
+This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The sample videos and long-clip timings use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. Work on 1-bit and mixed builds is tracked in [1bit/](1bit/README.md). The complete 2-bit weights are on both ModelScope and Hugging Face.
 
 **A 5.2-second clip took about 178 seconds with the default `fast` engine, down from about 414 seconds with `legacy`.** That is about 2.3× the speed from the start of sampling to the finished MP4, excluding loading and warm-up.
 
 On one 48 GB RTX 4090, we ran three prompts (noodles, Mandarin dialogue and bilingual signs) at 848×480, 65 frames, 16 steps each, seed 42. With INT8 experts and SageAttention 2++, the 48 steps averaged 10.9 seconds and the slowest took 11.0 seconds. The original engine averaged about 25.5 seconds per step on the noodle clip. Loading and verifying the weights from a mechanical drive took about 745 seconds. Peak PyTorch GPU memory was 43.2 GiB. You need at least 97 GiB of available system RAM before starting.
 
-**Optional Q2 fast modes.** The default is 16 steps at 12.5 fps. Use `--steps 12` for text-only sampling without an adapter. In one fight test, `--steps 8 --dmd2 PATH` made close-range strikes clearer, with little difference elsewhere. Try your own footage. For faster previews use `--steps 6 --dmd2 PATH`. Eight steps have been tested at 65 frames (12.5 fps) and 150 frames (25 fps) among the supported lengths. Eight-step runs at 189 or 186 frames, all eight-step continuations and 12 steps at 25 fps remain untested. Both require you to obtain [Alissonerdx’s external DMD2 v3 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors) separately. This work in progress is for non-commercial use under the [MAGI Model Community License Agreement v1.0](LICENSE). We do not redistribute it. Check for 113,280,072 bytes and SHA-256 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`. The [author](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md) does not specify the training frame rate.
+**Optional Q2 fast modes.** The default is 16 steps at 12.5 fps. Use `--steps 12` for text-only sampling without an adapter. In one fight test, `--steps 8 --dmd2 PATH` made close-range strikes clearer, with little difference elsewhere. Try your own footage. For faster previews use `--steps 6 --dmd2 PATH`. Eight steps have been tested at 65 frames (12.5 fps) and 150 frames (25 fps) among the supported lengths. Manual seed changes were tested on 65-frame eight-step continuations. Eight steps at 189 or 186 frames and 12 steps at 25 fps remain untested. For six or eight steps, obtain [Alissonerdx’s external DMD2 v3 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors) separately. This work in progress is for non-commercial use under the [MAGI Model Community License Agreement v1.0](LICENSE). We do not redistribute it. Check for 113,280,072 bytes and SHA-256 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`. The [author](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md) does not specify the training frame rate.
 
-`--frames 189` at 12.5 fps and `--fps 25` with 150 or 186 frames require at least 93 GiB of available system RAM, a local SSD supporting Linux `O_DIRECT` (about 16 GiB read per step) and SageAttention 2++ on sm_89. At 25 fps the decoder repeats the final frame once. On a single 48 GB RTX 4090, six-step prototypes averaged 261, 190 and 250 seconds respectively from sampling to MP4, with sampled board peaks of 40.8, 38.9 and 40.4 GiB. Fast motion may blur and scene continuity may fail. The new 65-frame layout with 86 GiB pinned has yet to be tested at 6, 8 or 12 steps on hardware.
+`--frames 189` at 12.5 fps and `--fps 25` with 150 or 186 frames require at least 93 GiB of available system RAM, a local SSD supporting Linux `O_DIRECT` (about 16 GiB read per step) and SageAttention 2++ on sm_89. At 25 fps the decoder repeats the final frame once. On a single 48 GB RTX 4090, six-step prototypes averaged 261, 190 and 250 seconds respectively from sampling to MP4, with sampled board peaks of 40.8, 38.9 and 40.4 GiB. Fast motion may blur and scene continuity may fail. The requantized 65-frame noodle test with 86 GiB pinned took 71.77, 94.81 and 182.77 seconds at 6, 8 and 16 steps respectively. This layout still needs a 12-step hardware test.
+
+**Continuation seeds.** In a batch, `previous`, `--chain` and exact RGB copies of completed tails skip seeds used by their ancestors. Omitting a seed starts the search at the most recent source seed plus one. All first images, including a `.last.png` from a different run, are checked against every noise grid. A peak absolute Pearson correlation of 0.025 or more triggers a warning and a search for a lower-correlation seed, even for an explicit seed. The search tries up to 16 alternatives. Use `--force-same-seed` with the extended options to keep the requested value (default 42) despite warnings. The output file name uses the effective seed. `seed-audit.jsonl` records both seeds, the rule and peak correlations. Independent text-only jobs are unchanged. Automatic selection has passed CPU tests and awaits a hardware render.
 
 HmAI INT8 kernels and SageAttention use approximate arithmetic for video, audio and text. Even with the same seed, frames will not match pixel for pixel. The street scene had one cyclist instead of two. Dialogue and lip sync can also change.
 
