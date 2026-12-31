@@ -12,6 +12,8 @@
 
 ## 版本 / Versions
 
+> **2bit 新权重已经上了[魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)，请直接用魔搭包里自带的代码。这里的代码和 Hugging Face 正在更新，今晚完成。** The new 2-bit weights are on [ModelScope](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files). Please use the code included in that package. We’re updating this repository and Hugging Face and will finish tonight.
+
 | 版本 | 主模型大小 | 状态 | 下载 |
 | --- | --- | --- | --- |
 | **2bit** | 134.78 GB | 已发布，能出片 / Released | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files)（41 片齐全） · [Hugging Face](https://huggingface.co/huangserva/MAGI-2-Q2)（41 片齐全） |
