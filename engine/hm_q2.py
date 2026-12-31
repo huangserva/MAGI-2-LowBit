@@ -8,6 +8,7 @@ import triton.language as tl
 from triton.language.extra.cuda import libdevice
 from . import hm_dense as dense, hm_kernels as kn, hm_attention as attention
 from .lowbit4090 import Q
+from .mixed_layout import FMT
 from .unpack import _e4m3
 from .weights import rotate
 
@@ -66,6 +67,13 @@ class TwoPass(kn.Fused):
         return g,sg,d,sd
 
 def experts(mode, moe, options, interrupt, reader, src, out, routing, bias):
+    if reader.gate.fmt == reader.down.fmt == FMT:
+        if (mode != "int8" or src.shape[1:] != (16, 512) or not reader.down.output_gain
+                or (moe.num_heads, moe.num_experts, moe.top_k, moe.d_head) != (16, 256, 8, 512)):
+            raise ValueError("Mixed experts require MAGI fast INT8 and validated down gains")
+        from .mixed_kernels import Fast
+        eng = Fast(reader.down.output_gain)
+        return kn.finish(eng,moe,options,interrupt,reader,kn.begin(eng,moe,src,routing,bias),out)
     if reader.gate.fmt != Q or reader.down.fmt != Q or src.shape[1:] != (16, 512):
         raise ValueError("The accelerated engine requires MAGI-2 QTIP 2-bit experts")
     eng=TwoPass(mode)

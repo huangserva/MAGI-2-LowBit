@@ -21,8 +21,8 @@ G = 1 << 30
 QWEN = "Qwen3.5-27B-Q4_K_M.gguf"
 
 
-def check_capacity(available, gpu, long, device):
-    minimum = 93 if long else 97
+def check_capacity(available, gpu, long, device, mixed=False):
+    minimum = 70 if mixed else (93 if long else 97)
     if available < minimum:
         raise MemoryError(f"启动前至少需要 {minimum} GiB 系统可用内存，当前 {available:.2f} GiB")
     return check_vram(gpu, long, device)
@@ -175,7 +175,11 @@ def render(args, root, available, monitor, decoders, finish):
         validate(initial)
         files = weights.inspect_checkpoint(args.model)
         specs, gpu, host = loader4090.plan(files, gpu_cap, host_cap, checks={}, rolling=long)
-        q2_only(specs)
+        variant = getattr(specs, "variant", None)
+        if variant:
+            print("Mixed experts", variant, "36 layers, down gains checked", flush=True)
+        else:
+            q2_only(specs)
         del specs
         if long:
             try:
@@ -184,14 +188,14 @@ def render(args, root, available, monitor, decoders, finish):
             except OSError as error:
                 raise ValueError(f"固态盘预检失败：{error}") from error
         print(f"ENGINE fast, GPU {gpu/G:.3f} GiB, pinned {host/G:.3f} GiB, "
-              f"SSD {len(ssd_down.LAYERS) if long else 0} GiB/step, RAM >= {93 if long else 97} GiB", flush=True)
+              f"SSD {len(ssd_down.LAYERS) if long else 0} GiB/step, RAM >= {70 if variant else (93 if long else 97)} GiB", flush=True)
     except (ValueError, OSError, SyntaxError, TypeError, RecursionError) as exc:
         raise SystemExit(f"输入预检失败：{exc}") from exc
     if args.plan:
         return
 
     device = torch.device("cuda:0")
-    limit = check_capacity(available(), gpu, long, device)
+    limit = check_capacity(available(), gpu, long, device, bool(variant))
     loader4090.protect(host)
     torch.cuda.set_per_process_memory_fraction(limit, device)
     stream.expert_mode = "int8"

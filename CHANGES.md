@@ -24,6 +24,12 @@
 | config.json、LICENSE | 沿用原版 MAGI-2。config 描述网络结构，量化标记在分片内。 |
 | model.safetensors.index.json、各 .sha256、SHA256SUMS | 索引与此前快照一致。分片摘要与新权重配套，模型站 SHA256SUMS 覆盖其自身以外的模型快照文件。 |
 
+## 77+ 和 Q1.5 混合版读端
+
+- 基于 MAGI-2。新增 `engine/mixed_layout.py`、`engine/mixed_kernels.py` 和 `test_mixed.py`。在 `loader4090.py`、`lowbit4090.py` 中校验分区长度、原始专家顺序、分片与补偿表绑定，按实际长度合并分配锁页缓冲。保留旧 2bit 的直接装载和长片轮换。
+- `hm_q2.py` 与 `hm_kernels.py` 沿用下文列明来源的 HmAI 双遍计算，混合分支以独立实现的 L12V2、L11V2 和 2bit 码流读取权重。门控输出在激活前逆旋转，每位专家的 down 投影在路由加权前乘一次本层本档的 FP32 系数。
+- `run.py`、`extended.py` 自动识别两套混合包。外置补丁另取。混合版的可用范围及核对命令见[说明](1bit/README.md)。
+
 ## 2bit 推理引擎
 
 - 同批续接跳过祖先用过的种子。省略时从最近来源种子加一开始。所有首图都与每个时间格的噪声做相关性检查，包括跨进程读回的 `.last.png`。峰值绝对相关达到 0.025 或手填祖先种子时提醒并改号，除非同时传入 `--force-same-seed`。新增 `seed-audit.jsonl`。原 16 步入口不变。自动换种只影响首帧和续接任务。

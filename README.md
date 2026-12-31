@@ -40,9 +40,9 @@ I requantized MAGI-2 to 2 bits, bringing the main weights down to 135 GB. In thi
 | --- | --- | --- | --- |
 | **2bit** | 134.78 GB | 重新压制 / Requantized | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q2/files) · [Hugging Face](https://huggingface.co/huangserva/MAGI-2-Q2) |
 | 1.5bit | 约 92 GB | 实验版 / Experimental | [魔搭](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) |
-| 1bit | 约 77 GB | 还在做 / In progress | 暂未发布 |
+| [77+ 混合版](1bit/README.md) | 约 77 GB | 以 1bit 专家为主 / Mixed experts | 此处只含读端 |
 
-下文的安装方法、命令和用时都针对 2bit 版。除了主模型，你还要准备[文本编码器和音视频解码器](#安装和-cpu-核对)。
+77+ 和旧 1.5bit 的读端、内存计划、CPU 核对及 8 步用法见[混合版说明](1bit/README.md)。下文的安装方法、命令和用时都针对 2bit 版。除了主模型，你还要准备[文本编码器和音视频解码器](#安装和-cpu-核对)。
 
 **仅限非商用，免费再分发。Non-commercial use only.** 下载或使用协议所涉材料即受 [MAGI Model Community License v1.0](LICENSE) 全文约束，包括第 III、IV、V.2、VI、VII 条及附件 1 的可接受使用政策、免责和责任限制。未经专项书面授权不得用模型或输出训练其他模型，非商用 MAGI 权重衍生例外见第 V.2 条。营利机构内部使用、引流变现和免费对外托管推理也须单独取得书面授权。下游接收者须遵守同等限制。详见[改动、来源与分发条件](CHANGES.md)及 [NOTICE](NOTICE)。
 
@@ -353,7 +353,7 @@ python -I quant/pack.py --bf16 bf16 --int4 int4 --output rebuilt
 
 ## English
 
-This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The new 5.2-second noodle sample used eight steps and the external DMD2 v3 g0042 adapter. It took 94.81 seconds from sampling to MP4 on a 48 GB RTX 4090 with 128 GB system RAM. The first comparison shows the old weights above the new ones. Long-clip timings use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the older three-column comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. No 1-bit weights are provided yet. The [92 GB experimental 1.5-bit model](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) is available on ModelScope. The complete 2-bit weights are on both ModelScope and Hugging Face. Pin a single repository revision for all downloads and retries, use a new directory and verify the entire snapshot against its SHA256SUMS.
+This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The new 5.2-second noodle sample used eight steps and the external DMD2 v3 g0042 adapter. It took 94.81 seconds from sampling to MP4 on a 48 GB RTX 4090 with 128 GB system RAM. The first comparison shows the old weights above the new ones. Long-clip timings use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the older three-column comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. The [mixed reader](1bit/README.md) supports 77+ and Q1.5 snapshots. This repository contains no 77+ weights. The [92 GB experimental 1.5-bit model](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) is available on ModelScope. The complete 2-bit weights are on both ModelScope and Hugging Face. Pin a single repository revision for all downloads and retries, use a new directory and verify the entire snapshot against its SHA256SUMS.
 
 **With the earlier weights, a 5.2-second clip took about 178 seconds with the default `fast` engine, down from about 414 seconds with `legacy`.** That is about 2.3× the speed from the start of sampling to the finished MP4, excluding loading and warm-up.
 

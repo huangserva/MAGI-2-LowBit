@@ -182,7 +182,8 @@ def _first(X, SX, Order, Q, S, Tiles, t0, H, SH, H16,
 def _second(H, SH, W, SW, Order, Wt, Tiles, t0, Out,
             K: tl.constexpr, D: tl.constexpr, SSTRIDE: tl.constexpr, OSTRIDE: tl.constexpr,
             BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, SB: tl.constexpr,
-            MODE: tl.constexpr, PACKED: tl.constexpr, ADD: tl.constexpr):
+            MODE: tl.constexpr, PACKED: tl.constexpr, ADD: tl.constexpr,
+            Tiers=None, Gain1=1., Gain15=1., Gain2=1.):
     """Down multiply + routing weight. Results go to slot order[row], or straight to row when Order is None."""
     C: tl.constexpr = D // BN
     PK: tl.constexpr = 2 if PACKED else 1
@@ -207,6 +208,9 @@ def _second(H, SH, W, SW, Order, Wt, Tiles, t0, Out,
     y = _gemm(A, live, SA, B, BM, BN, K, BK, SB, MODE, PACKED, False)
     if SW is not None:
         y = y * tl.load(SW + row)[None, :]
+    if Tiers is not None:
+        tier = tl.load(Tiers + e)
+        y = y * tl.where(tier == 0, Gain1, tl.where(tier == 1, Gain15, Gain2))
     if Order is None:
         dst = r.to(tl.int64)
     else:

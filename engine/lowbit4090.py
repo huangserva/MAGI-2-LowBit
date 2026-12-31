@@ -8,6 +8,7 @@ import triton
 import triton.language as tl
 from .unpack import _e4m3
 from .shard4090 import Handle
+from . import mixed_layout as mixed
 
 B='binary_ldlq_1bit'
 Q='qtip_tcq_2bit'
@@ -53,9 +54,20 @@ def decode(fmt,data):
     return out
 
 class Shard(Handle):
+    def __init__(self):
+        super().__init__()
+        self.alpha=None
+        self.mixed_banks={}
+
     def bank(self,prefix,shape):
+        if prefix in self.mixed_banks:return self.mixed_banks[prefix]
         cfg=json.loads(bytes(self.values[prefix+'.comfy_quant'].tolist()))
         fmt=cfg['format']
+        if fmt==mixed.FMT:
+            result=mixed.bank(self.values,prefix,shape,cfg,self.alpha)
+            self.mixed_banks[prefix]=result
+            return result
+        if fmt not in FORMATS:raise ValueError(f'Unknown expert format {fmt}')
         p=[self.values[prefix+'.'+s] for s in FORMATS[fmt]]
         e,n,k=shape
         if not (cfg.get('convrot_groupsize',256)==256 and cfg.get('group_size',64)==64 and
@@ -78,6 +90,9 @@ class Reader:
     def _issue(self,span):
         a,b=span
         with torch.cuda.stream(self.pipe.stream):
+            if self.gate.fmt==mixed.FMT:
+                pair=[mixed.issue(bank,a,b,self.pipe.device) for bank in (self.gate,self.down)]
+                return pair,self.pipe.stream.record_event()
             pair=[[t if j==3 else t[a:b].to(self.pipe.device,non_blocking=True)
                    for j,t in enumerate(bank.parts)] for bank in (self.gate,self.down)]
             return pair,self.pipe.stream.record_event()
@@ -88,7 +103,8 @@ class Reader:
             pair,event=ticket
             current.wait_event(event)
             for bank in pair:
-                for t in bank:t.record_stream(current)
+                for t in bank:
+                    if isinstance(t,torch.Tensor):t.record_stream(current)
             if j+1<len(spans):ticket=self._issue(spans[j+1])
             yield pair
 

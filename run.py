@@ -116,12 +116,18 @@ def _render():
     print("ENGINE", args.engine, flush=True)
     queue = jobs(args.jobs)
     files = weights.inspect_checkpoint(args.model)
-    _, gpu, host = loader4090.plan(files, 40, 87, checks={})
+    specs, gpu, host = loader4090.plan(files, 40, 87, checks={})
+    variant = getattr(specs, "variant", None)
+    if variant:
+        if args.engine != "fast":
+            raise ValueError("Mixed experts require --engine fast")
+        print("Mixed experts", variant, "36 layers, down gains checked", flush=True)
     print(f"{len(queue)} clips, GPU {gpu/2**30:.3f} GiB + pinned {host/2**30:.3f} GiB", flush=True)
     if args.plan:
         return
-    if available() < 97:
-        raise MemoryError("启动前至少需要 97 GiB 可用系统内存。")
+    minimum = 70 if variant else 97
+    if available() < minimum:
+        raise MemoryError(f"启动前至少需要 {minimum} GiB 可用系统内存。")
     loader4090.protect(host)
     if torch.cuda.mem_get_info(torch.device("cuda:0"))[0] < gpu + 5.6 * 2**30:
         raise MemoryError("Insufficient CUDA workspace: 16 步默认档显存不足")

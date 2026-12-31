@@ -1,6 +1,6 @@
-"""Eager 1/2-bit MAGI loader. Read once in offset order, then close every shard.
-Only packed expert indices and sign bytes can be offloaded. These buffers are
-powers of two, so the pinned allocator never rounds a partial bank upwards.
+"""Eager low-bit MAGI loader. Read once in offset order, then close every shard.
+Only packed expert indices and sign bytes can be offloaded. Mixed code streams
+share power-of-two slabs. Include allocator rounding in the memory plan.
 """
 import hashlib
 import re
@@ -10,7 +10,8 @@ import os
 from pathlib import Path
 from contextlib import contextmanager
 import torch
-from .lowbit4090 import Resident,Shard
+from .lowbit4090 import Resident,Shard,FORMATS
+from . import mixed_layout as mixed
 from .stream import StreamingTransformer,config
 from .watch4090 import Watch,lock_libraries
 
@@ -18,7 +19,16 @@ G=1<<30
 TYPES=dict(F32=torch.float32,F16=torch.float16,BF16=torch.bfloat16,
            F8_E4M3=torch.float8_e4m3fn,U8=torch.uint8,I8=torch.int8,I16=torch.int16)
 
-class ShardCheck:
+class Plan(list):
+    variant = None
+    gains = None
+
+
+class Probe:
+    layout = None
+
+
+class ShardCheck(Probe):
     """Hash the exact header bytes from planning and the payload as it is staged."""
     def __init__(self,path):
         self.path=path
@@ -49,18 +59,22 @@ class ShardCheck:
 
 def header(path,check=None):
     with path.open('rb',buffering=0) as f:
-        if check is not None:check.check_file(f)
+        if isinstance(check,ShardCheck):check.check_file(f)
         prefix=f.read(8)
         n=int.from_bytes(prefix,'little')
         if not 0<n<=16<<20:raise ValueError(path)
         raw=f.read(n)
         if len(prefix)!=8 or len(raw)!=n:raise EOFError(path)
-        if check is not None:
+        if isinstance(check,ShardCheck):
             check.digest.update(prefix)
             check.digest.update(raw)
-        try:h=json.loads(raw)
+        try:h=json.loads(raw,object_pairs_hook=mixed.unique)
         except ValueError as exc:raise ValueError(f'Invalid header in {path}') from exc
-        h.pop('__metadata__',None)
+        meta=h.pop('__metadata__',None)
+        layout=mixed.inspect(f,h,n+8,meta,FORMATS)
+        if check is not None:check.layout=layout
+        if 2<=int(path.name.split('-')[1])-2<=37 and not any('.moe_mlp.W_' in k for k in h):
+            raise ValueError('Missing expert banks')
         if not h:raise ValueError(f'Empty shard {path}')
         pos=n+8
         for key,meta in sorted(h.items(),key=lambda item:item[1]['data_offsets'][0]):
@@ -71,6 +85,8 @@ def header(path,check=None):
                 raise ValueError(f'Invalid storage interval {path} {key}')
             tier='gpu'
             if key.endswith('.comfy_quant'):tier='meta'
+            elif layout and '.moe_mlp.W_' in key and key.endswith(('.weight_q1','.weight_q15','.weight_q2')):
+                tier='codes'
             elif '.moe_mlp.W_' in key and key.endswith(('.weight','.weight_idx','.weight_signs')):
                 tier='codes'
                 if dtype!=torch.uint8 or end-start not in (G//2,G,2*G):
@@ -85,14 +101,23 @@ def plan(files,gpu_gib,host_gib,*,checks=None,rolling=False):
         raise ValueError('Shards out of order')
     if not (math.isfinite(gpu_gib) and math.isfinite(host_gib) and gpu_gib>0 and host_gib>0):
         raise ValueError('Invalid memory budget')
-    specs=[]
-    for path in files:
-        check=None
+    specs=Plan()
+    layouts={}
+    for i,path in enumerate(files,-1):
+        check=Probe()
         if checks is not None:
             check=checks[path]=ShardCheck(path)
-        try:specs.append(list(header(path,check)))
+        try:
+            specs.append(list(header(path,check)))
+            if check.layout:layouts[i]=check.layout
         except (KeyError,TypeError,AttributeError,IndexError,ValueError) as exc:
             raise ValueError(f'Invalid header in {path}: {exc}') from exc
+    if layouts:
+        if rolling:raise ValueError('Mixed experts require 65 frames at 12.5 fps')
+        try:specs.variant,specs.gains=mixed.bind(files,layouts,ShardCheck,checks)
+        except (KeyError,TypeError,AttributeError,IndexError) as exc:
+            raise ValueError(f'Invalid mixed model metadata: {exc}') from exc
+        gpu_gib=min(gpu_gib,38)
     gpu=sum(s[4] for group in specs for s in group if s[-1]=='gpu')
     host=0
     for group in specs:
@@ -114,9 +139,35 @@ def plan(files,gpu_gib,host_gib,*,checks=None,rolling=False):
         host=sum(s[4] for group in specs for s in group if s[-1]=='host')+slots*G
         if host!=82*G:
             raise ValueError("轮换计划未达到 82 GiB")
+    if specs.variant:host=sum(slabs(specs)[0])
     if host>host_gib*G or gpu>gpu_gib*G:
         raise MemoryError(f'Model needs {gpu/G:.4f} GiB GPU + {host/G:.4f} GiB pinned')
     return specs,gpu,host
+
+def slabs(specs):
+    # No tensor crosses a slab boundary; account for PyTorch pinned rounding.
+    sizes, loc = [], {}
+    tensors = sorted(((n,key) for group in specs for key,_,_,_,n,tier in group
+                      if tier=='host'),reverse=True)
+    for n,key in tensors:
+        if key in loc or not 0<n<=4*G:raise ValueError(key)
+        j=next((i for i,used in enumerate(sizes) if used+n<=4*G),len(sizes))
+        if j==len(sizes):sizes.append(0)
+        loc[key]=(j,sizes[j])
+        sizes[j]+=n
+    return [1<<(n-1).bit_length() for n in sizes],loc
+
+class Pinned:
+    def __init__(self,specs):
+        self.sizes,self.loc=slabs(specs)
+        self.pool={}
+    def view(self,key,shape):
+        j,offset=self.loc[key]
+        if j not in self.pool:
+            n=self.sizes[j]
+            protect(n)
+            self.pool[j]=torch.empty(n,dtype=torch.uint8,pin_memory=True)
+        return self.pool[j].narrow(0,offset,math.prod(shape)).view(shape)
 
 def protect(n):
     mem=dict(row.split(':') for row in Path('/proc/meminfo').read_text().splitlines())
@@ -182,10 +233,12 @@ def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
         if torch.cuda.mem_get_info(device)[0]<gpu+5.6*G:raise MemoryError('Insufficient CUDA workspace')
         pipe=Resident(device)
     pipe.gpu,pipe.host=gpu,host
+    pinned=Pinned(specs) if specs.variant else None
     scratch=torch.empty(16<<20,dtype=torch.uint8,pin_memory=True)
     view=memoryview(scratch.numpy())
     for i,(path,group) in enumerate(zip(files,specs),-1):
         h=pipe.handles[i]=Shard()
+        if specs.variant:h.alpha=specs.gains.get(i)
         with path.open('rb',buffering=0) as f:
             check=checks[path]
             check.check_file(f)
@@ -202,9 +255,12 @@ def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
                     h.values[key]=slot.view(shape)
                     os.posix_fadvise(f.fileno(),offset,size,os.POSIX_FADV_DONTNEED)
                     continue
-                if tier=='host':protect(size)
-                tensor=torch.empty(shape,dtype=dtype,device=device if tier=='gpu' else 'cpu',
-                                   pin_memory=True if tier=='host' else False)
+                if pinned and tier=='host':
+                    tensor=pinned.view(key,shape)
+                else:
+                    if tier=='host':protect(size)
+                    tensor=torch.empty(shape,dtype=dtype,device=device if tier=='gpu' else 'cpu',
+                                       pin_memory=tier=='host')
                 raw=tensor.reshape(-1).view(torch.uint8)
                 for j in range(0,size,len(view)):
                     dest=raw[j:j+len(view)]
