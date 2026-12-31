@@ -109,3 +109,13 @@ and updated CPU reference digests. See CHANGES.md and LICENSE.
 Six- and eight-step Euler sampling use Alissonerdx's external DMD2 v3
 g0042 WIP adapter. The adapter is not distributed with this package.
 The original notices and non-commercial license restrictions remain in force.
+
+77+ and Q1.5 mixed expert reader based on MAGI-2
+------------------------------------------------
+engine/mixed_layout.py validates the tier assignments and compensation tables.
+engine/mixed_kernels.py adds row decoding and per-tier output gains. It reuses
+the modified HmAI two-pass kernels and the routing and FlashInfer layout
+credited above to Hearmeman24 / HmAI, mesmerlord and FlashInfer contributors.
+The rotation and trellis formats draw on LatentFlow by Alisson Anjos,
+Copyright (c) 2026 Alisson Anjos. See licenses/LatentFlow-MIT.txt.
+The MAGI non-commercial terms in LICENSE continue to apply.

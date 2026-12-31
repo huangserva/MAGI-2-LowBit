@@ -1,3 +1,6 @@
+# 77+ / Q1.5 mixed reader. Reuses HmAI (Hearmeman24, 75fc074) and mesmerlord
+# routing via hm_kernels, including the FlashInfer sm120_d512 layout (Apache-2.0).
+# MAGI Model Community License v1.0, non-commercial. See NOTICE and THIRD_PARTY_LICENSES.md.
 """Mixed MAGI experts. Independent row decoder and two-pass INT8 path.
 Gate output RHT is undone before SwiGLU. Gains apply in _second before routing.
 """

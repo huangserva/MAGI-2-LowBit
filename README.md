@@ -167,7 +167,7 @@ bash render.sh --model "$MODEL"
 
 ## 可选的少步数、长片与首帧续接
 
-原命令保持 16 步、65 帧、种子 42。下面的新参数仅供 2bit 的 `fast` 引擎使用。整批共用 `--frames` 和 `--fps`，默认 12.5 fps，画面 848×480，声音 44.1 kHz 双声道。
+原命令保持 16 步、65 帧、种子 42。下列参数使用 `fast` 引擎。[77+ 和旧 Q1.5 混合版](1bit/README.md)也可用 65 帧、12.5 fps 的 8 步命令。长片和 25 fps 仅支持 2bit。整批共用 `--frames` 和 `--fps`，默认 12.5 fps，画面 848×480，声音 44.1 kHz 双声道。
 
 | 步数 / Steps | 算法 / Sampler | 首帧和续接 / First frame and continuation |
 | --- | --- | --- |
@@ -176,11 +176,11 @@ bash render.sh --model "$MODEL"
 | `--steps 8` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 | `--steps 6` | Euler，视频偏移 7、音频偏移 3，需外置 DMD2 v3 | 支持 |
 
-我实测的一组打斗画面里 8 步在贴身快打处更清楚，其他地方差别小，先用自己的画面试。求快用 6 步。6 步和 8 步均可选 12.5 或 25 fps、首帧与续接。**8 步实测过 12.5 fps 的 65 帧和 25 fps 的 150 帧。65 帧的 8 步已实测手动和自动换种续接。189 帧和 186 帧的 8 步仍待真机验证。**
+我实测的一组打斗画面里 8 步在贴身快打处更清楚，其他地方差别小，先用自己的画面试。求快用 6 步。2bit 的 6 步和 8 步均可选 12.5 或 25 fps、首帧与续接。**8 步实测过 12.5 fps 的 65 帧和 25 fps 的 150 帧。65 帧的 8 步已实测手动和自动换种续接。189 帧和 186 帧的 8 步仍待真机验证。**
 
 **6 步和 8 步用的 LoRA 是 Alissonerdx 的半成品（WIP），仅限非商用。** 请先阅读[作者说明](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/main/DISTILL_LORAS.md)和 [MAGI Model Community License Agreement v1.0](LICENSE)，自行从作者处[下载新版 g0042](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/3afa2286ca8a317aace2a14b88fdacdad0d9930d/loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors)，存放在仓库外。程序不下载、不分发、不合并到主权重，拒绝同名旧版。文件为 113,280,072 字节，SHA-256 为 `585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091`。
 
-| 帧数 / 帧率 | 时长 | 启动前系统可用内存 | 权重及缓冲布局 |
+| 2bit 帧数 / 帧率 | 时长 | 启动前系统可用内存 | 权重及缓冲布局 |
 | --- | --- | --- | --- |
 | 65 / 12.5（默认） | 5.20 秒 | 至少 97 GiB | 约 39.52 GiB 显存、86 GiB 锁页内存 |
 | 189 / 12.5 | 15.12 秒 | 至少 93 GiB | 约 29.52 GiB 显存、82 GiB 锁页内存（含两个预取槽），每步从固态盘读取约 16 GiB |
