@@ -215,10 +215,14 @@ def exact(f,view,digest):
         view=view[size:]
 
 @torch.inference_mode()
-def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
+def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False,profile=None):
     files=tuple(map(Path,files))
     checks={}
-    specs,gpu,host=plan(files,gpu_gib,host_gib,checks=checks,rolling=rolling)
+    planner = profile.plan if profile else plan
+    specs,gpu,host=planner(files,gpu_gib,host_gib,checks=checks,rolling=rolling)
+    if profile:
+        from . import low77
+        profile.limit(device)
     device=torch.device(device)
     if rolling:
         from . import ssd_down as sd
@@ -230,14 +234,24 @@ def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
         slots=[torch.empty(G,dtype=torch.uint8,pin_memory=True) for _ in range(count)]
         records={}
     else:
-        if torch.cuda.mem_get_info(device)[0]<gpu+5.6*G:raise MemoryError('Insufficient CUDA workspace')
-        pipe=Resident(device)
+        # Profile.limit already included resident CUDA allocations and reserved pages.
+        if not profile and torch.cuda.mem_get_info(device)[0]<gpu+5.6*G:raise MemoryError('Insufficient CUDA workspace')
+        pipe=low77.sd.Pipe(device) if profile and specs.stages else Resident(device)
+    stages = trunk = None
+    if profile:
+        if specs.slot_size:trunk=low77.Slot(specs.offsets,specs.slot_size,device)
+        if specs.stages:
+            stages=low77.Stages(specs)
     pipe.gpu,pipe.host=gpu,host
     pinned=Pinned(specs) if specs.variant else None
     scratch=torch.empty(16<<20,dtype=torch.uint8,pin_memory=True)
     view=memoryview(scratch.numpy())
     for i,(path,group) in enumerate(zip(files,specs),-1):
-        h=pipe.handles[i]=Shard()
+        if trunk is not None and i>=0:
+            h=pipe.handles[i]=low77.LayerShard()
+            h.slot=trunk
+        else:
+            h=pipe.handles[i]=Shard()
         if specs.variant:h.alpha=specs.gains.get(i)
         with path.open('rb',buffering=0) as f:
             check=checks[path]
@@ -245,6 +259,9 @@ def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
             f.seek(group[0][3])
             for key,shape,dtype,offset,size,tier in group:
                 if f.tell()!=offset:raise ValueError(path)
+                if tier=='disk77':
+                    h.values[key]=stages.load(i,key,shape,path,f,check)
+                    continue
                 if tier=='ssd':
                     slot=slots[len(records)%count]
                     if size!=G or dtype!=torch.uint8 or not slot.is_pinned():
@@ -257,6 +274,7 @@ def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
                     continue
                 if pinned and tier=='host':
                     tensor=pinned.view(key,shape)
+                    if profile and dtype==torch.int8:tensor=tensor.view(dtype)
                 else:
                     if tier=='host':protect(size)
                     tensor=torch.empty(shape,dtype=dtype,device=device if tier=='gpu' else 'cpu',
@@ -279,11 +297,14 @@ def load_resident(files,device,gpu_gib=40,host_gib=87,*,rolling=False):
     torch.cuda.synchronize(device)
     if os.getenv("MAGI_LOCK_LIBS")=="1":lock_libraries()
     watched = [f for i, f in enumerate(files, -1) if i not in layers] if rolling else files
+    if stages:
+        watched=[f for i,f in enumerate(files,-1) if i not in stages.records]
     pipe.watch=Watch(watched)
     pipe.watch.check_detached("loaded")
     if rolling:
         if tuple(records)!=layers:
             raise RuntimeError("固态盘轮换分片清单不符")
         pipe.rolling=sd.Rolling(records,[memoryview(slot.numpy()) for slot in slots],view,pipe.stream.synchronize)
+    if stages:stages.attach(pipe,profile)
     pipe.ready=True
     return Session(pipe,files)

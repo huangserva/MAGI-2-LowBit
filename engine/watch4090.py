@@ -83,7 +83,7 @@ class Watch:
                     shard_watch_clear=self.issue is None,shard_error=self.issue,
                     verdict='零读盘验收通过' if clean else '零读盘验收不通过')
         if rolling:
-            result.update(watch_scope="non-rolling shards", verdict="长片按步轮换，详见 SSD_STEP")
+            result.update(watch_scope="non-rolling shards", verdict="77+ 按步读盘，详见 SSD_STEP" if rolling=="low77" else "长片按步轮换，详见 SSD_STEP")
         data=json.dumps(result,ensure_ascii=False)
         print(data,flush=True)
         tmp=path.with_suffix('.json.tmp')

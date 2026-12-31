@@ -133,10 +133,16 @@ def q2_only(specs):
                 raise ValueError(f"第 {i} 层缺少 {bank} 的 QTIP 码本，新增功能只支持 2bit")
 
 
-def render(args, root, available, monitor, decoders, finish):
+def render(args, root, available, monitor, decoders, finish, *, profile=None):
+    check_margin = profile.margin if profile else margin
     try:
         default = (root / "nightmarket.txt").read_text().strip()
         initial = clips.read(args.jobs, args, default)
+        if profile:
+            profile.jobs = initial
+        if profile and (args.frames != 65 or args.fps != 12.5 or args.chain or args.inbox
+                        or any(j.steps != 8 or j.previous for j in initial)):
+            raise ValueError("77+ 低显存档只支持 65 帧、12.5 fps、8 步、一次预编码")
         seconds = args.frames / args.fps
         t, a = sampler.lengths(seconds, args.fps)
         samples = args.frames * int(44100 / args.fps)
@@ -174,7 +180,8 @@ def render(args, root, available, monitor, decoders, finish):
         adapters = dmd2.load_cpu(args.dmd2) if args.dmd2 else None
         validate(initial)
         files = weights.inspect_checkpoint(args.model)
-        specs, gpu, host = loader4090.plan(files, gpu_cap, host_cap, checks={}, rolling=long)
+        planner = profile.plan if profile else loader4090.plan
+        specs, gpu, host = planner(files, gpu_cap, host_cap, checks={}, rolling=long)
         variant = getattr(specs, "variant", None)
         if variant:
             print("Mixed experts", variant, "36 layers, down gains checked", flush=True)
@@ -187,17 +194,24 @@ def render(args, root, available, monitor, decoders, finish):
                     ssd_down.check_direct(files[layer + 1].resolve(strict=True))
             except OSError as error:
                 raise ValueError(f"固态盘预检失败：{error}") from error
-        print(f"ENGINE fast, GPU {gpu/G:.3f} GiB, pinned {host/G:.3f} GiB, "
-              f"SSD {len(ssd_down.LAYERS) if long else 0} GiB/step, RAM >= {70 if variant else (93 if long else 97)} GiB", flush=True)
+        if profile:
+            print(f"ENGINE fast, GPU {gpu/G:.3f} GiB, pinned {host/G:.3f} GiB, "
+                  f"SSD {profile.disk_gib:.3f} GiB/step, RAM >= {profile.minimum:g} GiB", flush=True)
+        else:
+            print(f"ENGINE fast, GPU {gpu/G:.3f} GiB, pinned {host/G:.3f} GiB, "
+                  f"SSD {len(ssd_down.LAYERS) if long else 0} GiB/step, RAM >= {70 if variant else (93 if long else 97)} GiB", flush=True)
     except (ValueError, OSError, SyntaxError, TypeError, RecursionError) as exc:
         raise SystemExit(f"输入预检失败：{exc}") from exc
     if args.plan:
         return
 
     device = torch.device("cuda:0")
-    limit = check_capacity(available(), gpu, long, device, bool(variant))
-    loader4090.protect(host)
-    torch.cuda.set_per_process_memory_fraction(limit, device)
+    if profile:
+        profile.limit(device)
+    else:
+        limit = check_capacity(available(), gpu, long, device, bool(variant))
+        loader4090.protect(host)
+        torch.cuda.set_per_process_memory_fraction(limit, device)
     stream.expert_mode = "int8"
     from backend import hm_q2  # check the accelerated kernels before loading the model
     if long:
@@ -234,20 +248,31 @@ def render(args, root, available, monitor, decoders, finish):
             if len(state) != lengths[job.prompt]:
                 raise ValueError("提示词编码长度与预检不符")
             states[job.prompt] = state
-            margin(device)
+            check_margin(device)
         gc.collect()
         torch.cuda.empty_cache()
 
+    if profile:
+        profile.start(args.output)
+        profile.mark("text")
     encode(initial)
+    if profile:
+        profile.mark("decoders")
     vaes = decoders(args.aux, args.model, device)
     if adapters:
         adapters = dmd2.transfer(adapters, device)
     torch.cuda.empty_cache()
-    check_vram(gpu, long, device)
-    loader4090.protect(host)
+    if profile:
+        check_margin(device)
+    else:
+        check_vram(gpu, long, device)
+        loader4090.protect(host)
     swap = weights.Swap(16, 512, True, True, host_cap, gpu_cap)
+    if profile:
+        profile.mark("load")
     boot = time.perf_counter()
-    session = loader4090.load_resident(files, device, gpu_cap, host_cap, rolling=long)
+    extra = {"profile": profile} if profile else {}
+    session = loader4090.load_resident(files, device, gpu_cap, host_cap, rolling=long, **extra)
     print("LOAD_SEC", time.perf_counter() - boot, flush=True)
 
     def sample(job, first, warm=False):
@@ -264,9 +289,12 @@ def render(args, root, available, monitor, decoders, finish):
     geometry = dict(fps=args.fps) if args.fps == 25 else {}
 
     try:
+        if profile:
+            profile.margin(device)
+            profile.mark("warmup")
         probe = max(initial, key=lambda j: lengths[j.prompt])
         finish(*sample(probe, firsts.get(probe.first), True), device, *vaes, count=args.frames, **geometry)
-        margin(device)
+        check_margin(device)
         session.pipe.watch.collect("warmup")
         lock_libraries()
         previous = None
@@ -289,6 +317,9 @@ def render(args, root, available, monitor, decoders, finish):
                 print("SEED", json.dumps(audit), flush=True)
                 name = args.output / f"q2-{i:02d}-{job.seed}-s{job.steps}.mp4"
                 tail = name.with_suffix(".last.png")
+                if profile:
+                    profile.effective = audit["effective"]
+                    profile.mark("clip", i)
                 torch.cuda.reset_peak_memory_stats(device)
                 wall = time.perf_counter()
                 start = process_usage()
@@ -296,6 +327,8 @@ def render(args, root, available, monitor, decoders, finish):
                 print("SAMPLING_SEC", i, time.perf_counter()-wall, flush=True)
                 tmp, part = name.with_suffix(".tmp"), tail.with_suffix(".part")
                 try:
+                    if profile:
+                        profile.mark("decode", i)
                     payload = finish(*latents, device, *vaes, count=args.frames, tail=part, **geometry)
                     del latents
                     tmp.write_bytes(payload)
@@ -314,10 +347,14 @@ def render(args, root, available, monitor, decoders, finish):
                 with (args.output / "seed-audit.jsonl").open("a", encoding="utf-8") as log:
                     log.write(json.dumps(audit, allow_nan=False) + "\n")
                 session.pipe.watch.report(f"muxed-{i}", start, process_usage(), name.with_suffix(".json"),
-                                          rolling=long)
+                                          rolling="low77" if profile and profile.disk else long)
                 print(name, "CLIP_SEC", time.perf_counter()-wall, "peak_GiB",
                       torch.cuda.max_memory_allocated()/G, "reserved_GiB", torch.cuda.max_memory_reserved()/G,
                       flush=True)
-                margin(device)
+                check_margin(device)
     finally:
-        session.close()
+        try:
+            if profile:
+                profile.mark("exit")
+        finally:
+            session.close()

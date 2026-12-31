@@ -45,17 +45,19 @@ class Range:
     stamp: tuple
     sha: bytes
 
-def direct(record,slot,scratch):
+def direct(record,slot,scratch,*,expected=None,fd=None):
     """Read only aligned extents. Reuse loader scratch and hash the actual unpadded bank."""
     start=time.monotonic()
     addr=ctypes.addressof(ctypes.c_char.from_buffer(scratch))
     buf=scratch[(-addr)%4096:]
     size=(len(buf)//4096)*4096
-    if size<8192 or len(slot)!=G:
+    if expected is None:expected=G
+    if size<8192 or len(slot)!=expected or expected<=0:
         raise ValueError('invalid stage geometry')
     digest=hashlib.sha256()
     used=physical=0
-    fd=os.open(record.path,os.O_RDONLY|os.O_DIRECT|os.O_NOFOLLOW)
+    own_fd=fd is None
+    if own_fd:fd=os.open(record.path,os.O_RDONLY|os.O_DIRECT|os.O_NOFOLLOW)
     try:
         if identity(os.fstat(fd))!=record.stamp:
             raise OSError('shard changed before prefetch')
@@ -77,18 +79,20 @@ def direct(record,slot,scratch):
         if digest.digest()!=record.sha:
             raise OSError(f'wrong down projection digest {record.path}')
     finally:
-        os.close(fd)
+        if own_fd:os.close(fd)
     return physical,time.monotonic()-start
 
 class Rolling:
-    def __init__(self,records,pool,scratch,sync):
+    def __init__(self,records,pool,scratch,sync,*,read=None,workers=1,on_step=None):
+        self.on_step=on_step
+        self.read_fn=read
         self.rows=sorted(records.items())
         self.sync=sync
         if len(pool) != SLOTS or len({id(v.obj) for v in pool}) != len(pool):
             raise ValueError("预取槽必须独立")
         self.pool=pool
         self.scratch=scratch
-        self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='q2-down')
+        self.executor=ThreadPoolExecutor(max_workers=workers,thread_name_prefix='q2-down')
         self.futures={}
         self.active=None
         self.runs=0
@@ -97,7 +101,7 @@ class Rolling:
     def _start(self,j):
         if j<len(self.rows):
             i,rec=self.rows[j]
-            self.futures[i]=self.executor.submit(direct,rec,self.pool[j%len(self.pool)],self.scratch)
+            self.futures[i]=self.executor.submit(self.read_fn or direct,rec,self.pool[j%len(self.pool)],self.scratch)
 
     def begin(self):
         if self.running or self.futures:
@@ -141,9 +145,16 @@ class Rolling:
                 if self.next!=len(self.rows):
                     raise RuntimeError('missing SSD projection')
                 self.runs+=1
-                print('SSD_STEP',dict(step=self.runs,banks=self.next,direct_bytes=self.bytes,
-                      read_and_sha_s=round(self.read,4),wait_s=round(self.wait,6),sync_s=round(self.sync_wait,6)),flush=True)
+                stats=dict(step=self.runs,banks=self.next,direct_bytes=self.bytes,
+                           read_and_sha_s=round(self.read,4),wait_s=round(self.wait,6),sync_s=round(self.sync_wait,6))
+                print('SSD_STEP',stats,flush=True)
+                if self.on_step is not None:
+                    self.on_step(stats)
         finally:
+            # Do not let a second producer write into a restarted step after a read error.
+            if self.futures:
+                from concurrent.futures import wait
+                wait(self.futures.values())
             self.active=None
             self.running=False
             self.futures.clear()

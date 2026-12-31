@@ -44,6 +44,8 @@ I requantized MAGI-2 to 2 bits, bringing the main weights down to 135 GB. In thi
 
 77+ 和旧 1.5bit 的读端、内存计划、CPU 核对及 8 步用法见[混合版说明](1bit/README.md)。下文的安装方法、命令和用时都针对 2bit 版。除了主模型，你还要准备[文本编码器和音视频解码器](#安装和-cpu-核对)。
 
+[77+ 低显存实验功能](LOW77.md)默认关闭。12 GB 档要求装载前至少 **85 GiB 空闲系统内存**。仅在 48 GB RTX 4090 上限到 12 GB 出过片，未在原生 12 GB 卡上验证。两条样片封装前画面和声音逐位一致，分片访问检查未通过。按步读盘档另需显式开启，未实拍。
+
 **仅限非商用，免费再分发。Non-commercial use only.** 下载或使用协议所涉材料即受 [MAGI Model Community License v1.0](LICENSE) 全文约束，包括第 III、IV、V.2、VI、VII 条及附件 1 的可接受使用政策、免责和责任限制。未经专项书面授权不得用模型或输出训练其他模型，非商用 MAGI 权重衍生例外见第 V.2 条。营利机构内部使用、引流变现和免费对外托管推理也须单独取得书面授权。下游接收者须遵守同等限制。详见[改动、来源与分发条件](CHANGES.md)及 [NOTICE](NOTICE)。
 
 > **Terms for all recipients.** The [full license](LICENSE), including Sections III–VII, Annex 1, disclaimers and limitations of liability, binds recipients. No commercial use of the model or outputs, including for-profit evaluation or free hosted inference, without a separate written license. No training or improving other AI models with the model or outputs without specific prior written authorization. The Section V.2 exception covers non-commercial MAGI-2 weight-based derivatives. Keep the same restrictions and notices when redistributing.
