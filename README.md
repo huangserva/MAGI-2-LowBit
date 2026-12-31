@@ -44,7 +44,9 @@ I requantized MAGI-2 to 2 bits, bringing the main weights down to 135 GB. In thi
 
 77+ 和旧 1.5bit 的读端、内存计划、CPU 核对及 8 步用法见[混合版说明](1bit/README.md)。下文的安装方法、命令和用时都针对 2bit 版。除了主模型，你还要准备[文本编码器和音视频解码器](#安装和-cpu-核对)。
 
-[77+ 低显存实验功能](LOW77.md)默认关闭。12 GB 档要求装载前至少 **85 GiB 空闲系统内存**。仅在 48 GB RTX 4090 上限到 12 GB 出过片，未在原生 12 GB 卡上验证。两条样片封装前画面和声音逐位一致，分片访问检查未通过。按步读盘档另需显式开启，未实拍。
+[77+ 低显存实验功能](LOW77.md)默认关闭。在 48 GB RTX 4090 上限到 12 GB，主权重常驻内存需要 **85 GiB 可用系统内存**，两条各约 105 秒，该档分片访问检查未通过。按步读盘需给 `low77_run.py` 加 `--disk`，装载前至少需要 **55 GiB 可用系统内存**。只把轮换的 20 片放在 NVMe 固态盘，夜市和人脸从采样到成片分别用了 **124.81 秒和 125.33 秒**，封装前画面和声音与不限额基线逐位一致。
+
+读盘档持续读取约 2.2 GiB/s，渲染进程组含缓存峰值 53.002 GiB，整卡观测峰值 8.422 GiB。轮换分片须放在本地固态盘，机械盘（含 USB 机械盘）会被拒绝。不支持 USB 盘和 32 GB 系统内存。原生 12 GB 卡、64 GiB 内存整机及 24 GB 读盘档未测。
 
 **仅限非商用，免费再分发。Non-commercial use only.** 下载或使用协议所涉材料即受 [MAGI Model Community License v1.0](LICENSE) 全文约束，包括第 III、IV、V.2、VI、VII 条及附件 1 的可接受使用政策、免责和责任限制。未经专项书面授权不得用模型或输出训练其他模型，非商用 MAGI 权重衍生例外见第 V.2 条。营利机构内部使用、引流变现和免费对外托管推理也须单独取得书面授权。下游接收者须遵守同等限制。详见[改动、来源与分发条件](CHANGES.md)及 [NOTICE](NOTICE)。
 
@@ -356,6 +358,8 @@ python -I quant/pack.py --bf16 bf16 --int4 int4 --output rebuilt
 ## English
 
 This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The new 5.2-second noodle sample used eight steps and the external DMD2 v3 g0042 adapter. It took 94.81 seconds from sampling to MP4 on a 48 GB RTX 4090 with 128 GB system RAM. The first comparison shows the old weights above the new ones. Long-clip timings use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the older three-column comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. The [mixed reader](1bit/README.md) supports 77+ and Q1.5 snapshots. This repository contains no 77+ weights. The [92 GB experimental 1.5-bit model](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) is available on ModelScope. The complete 2-bit weights are on both ModelScope and Hugging Face. Pin a single repository revision for all downloads and retries, use a new directory and verify the entire snapshot against its SHA256SUMS.
+
+**[Experimental 77+ low-memory mode](LOW77.md).** On a 48 GB RTX 4090 capped at 12 GB, the RAM profile required 85 GiB available before loading and took about 105 s per clip. It failed the shard access check. Disk mode is off by default. Adding `--disk` to `low77_run.py` lowers the requirement to 55 GiB. With only the 20 rotating shards on NVMe, the night market and face clips took 124.81 s and 125.33 s from sampling to MP4. Raw RGB and PCM matched the uncapped reference bit for bit. Sustained reads averaged about 2.2 GiB/s. The render cgroup peaked at 53.002 GiB including file cache. Peak sampled board usage was 8.422 GiB. Rotational drives, including USB hard disks, are rejected for streaming. USB drives and 32 GB RAM systems are unsupported. Native 12 GB cards, a 64 GiB host and the 24 GB disk profile remain untested.
 
 **With the earlier weights, a 5.2-second clip took about 178 seconds with the default `fast` engine, down from about 414 seconds with `legacy`.** That is about 2.3× the speed from the start of sampling to the finished MP4, excluding loading and warm-up.
 
