@@ -42,7 +42,9 @@ I requantized MAGI-2 to 2 bits, bringing the main weights down to 135 GB. In thi
 
 同机 25 fps、130 帧、8 步的测试均未合并门控。只看一半从采样到 MP4 复测一次为 **188.72 秒**，上次为 206.16 秒，主要差在采样后的处理偶尔变慢（24.07 秒，本次 6.92 秒）。合并门控后的 130 帧全量和半量均未实拍。
 
-**[77+ 一次拍 30 秒](1bit/README.md#一次拍-30-秒)**　试验入口 `--fps 25 --seconds 30`，单张 48 GiB RTX 4090、848×480、8 步、单条纯文生视频。自动切片，默认只看一半，画面细节和声音可能变化。加 `--video-keep 100` 关闭筛选。旧灯塔实拍约 40 分钟，新入口待上机验证。
+**77G 一次生成 30 秒有声视频，25 fps，共 750 帧。** 单张 48 GiB RTX 4090、128 GB 系统内存，风暴灯塔从采样到写完 MP4 约 40 分钟。仅支持单条纯文生视频，848×480、8 步，启动前至少需要 **90 GiB 可用系统内存**。 [命令和实测详情](1bit/README.md#一次拍-30-秒)。使用 `--fps 25 --seconds 30`，默认只看一半，画面细节和声音可能变化。加 `--video-keep 100` 关闭筛选。实测期间进程读盘 135.48 MiB。
+
+[下载风暴灯塔原片（12.6 MB）](https://huggingface.co/huangserva/MAGI-2-LowBit-77GB/resolve/main/lighthouse-30s.mp4)。提示词改编自 @johnAGI168。原片在几处换镜头时有几帧叠影，对外发布的展示片另做了转场修复。
 
 ## 版本 / Versions
 
@@ -375,7 +377,9 @@ On one 48 GB RTX 4090 with 128 GB RAM, the 848×480 night market clip used 65 fr
 
 For short clips, `--video-keep 50` is off by default and limited to eight-step text-to-video. In an earlier 65-frame sample, small text was garbled, a bottle disappeared and the audio changed. The 130-frame tests at 25 fps and eight steps used separate gate kernels. A single repeat with video selection took **188.72 s** from sampling to MP4. The previous run took 206.16 s, mostly because post-sampling work took 24.07 s then and 6.92 s on the repeat. Neither 130-frame mode has been filmed with fused gates.
 
-**[Experimental 30-second 77+ mode](1bit/README.md#一次拍-30-秒).** Use `--fps 25 --seconds 30` for one 848×480 text-only clip on one 48 GiB RTX 4090. All eight steps run. Video selection defaults to 50% and may change details and sound. Use `--video-keep 100` for full attention. GPU validation of this entry is pending.
+**One 30-second clip at 25 fps (750 frames).** The 77 GB model rendered [this unedited lighthouse clip](https://huggingface.co/huangserva/MAGI-2-LowBit-77GB/resolve/main/lighthouse-30s.mp4) in 39 min 52 s from sampling to MP4, excluding loading. The prompt was adapted from @johnAGI168. A few frames overlap at scene changes. The separately published showcase had those transitions corrected.
+
+Only one 848×480 text-only job at eight steps is supported on a single 48 GiB RTX 4090. Start with at least 90 GiB of available RAM. This run on a 128 GB host peaked at 39.762 GiB of sampled board usage. Available RAM fell to 16.840 GiB. The process read 135.48 MiB from storage. Use `--fps 25 --seconds 30` with the external DMD2 v3 g0042 adapter and sm_89 SageAttention 2++. The default 50% video selection can alter detail and sound. Add `--video-keep 100` for full attention. See the [30-second guide](1bit/README.md#一次拍-30-秒).
 
 **[Experimental 77+ low-memory mode](LOW77.md).** On a 48 GB RTX 4090 capped at 12 GB, the RAM profile required 85 GiB available before loading and took about 105 s per clip. It failed the shard access check. Disk mode is off by default. Adding `--disk` to `low77_run.py` lowers the requirement to 55 GiB. With only the 20 rotating shards on NVMe, the night market and face clips took 124.81 s and 125.33 s from sampling to MP4. Raw RGB and PCM matched the uncapped reference bit for bit. Sustained reads averaged about 2.2 GiB/s. The render cgroup peaked at 53.002 GiB including file cache. Peak sampled board usage was 8.422 GiB. Rotational drives, including USB hard disks, are rejected for streaming. USB drives and 32 GB RAM systems are unsupported. Native 12 GB cards, a 64 GiB host and the 24 GB disk profile remain untested.
 

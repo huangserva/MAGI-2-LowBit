@@ -17,7 +17,11 @@
 
 ## 一次拍 30 秒
 
-**试验入口。** 只接受 77+、单张 48 GiB RTX 4090、848×480、25 fps、单条纯文生视频、8 步和外置 DMD2 v3 g0042。需要通过 sm_89 SageAttention 2++ 自检。请用[使用说明](#使用)中的模型和补丁路径，重新生成 `runtime/`。限非商用。
+**77G 一次生成 30 秒有声视频，25 fps，共 750 帧。** 单张 48 GiB RTX 4090、128 GB 系统内存，风暴灯塔从采样到写完 MP4 约 40 分钟。仅支持单条纯文生视频，848×480、8 步，启动前至少需要 **90 GiB 可用系统内存**。 仅限非商用。
+
+[下载风暴灯塔原片（12.6 MB）](https://huggingface.co/huangserva/MAGI-2-LowBit-77GB/resolve/main/lighthouse-30s.mp4)。提示词改编自 @johnAGI168。原片在几处换镜头时有几帧叠影，对外发布的展示片另做了转场修复。
+
+按[使用说明](#使用)准备 77+ 权重和外置 DMD2 v3 g0042，使用新版引擎生成新的 `runtime/`。需要通过 sm_89 SageAttention 2++ 自检。
 
 ```bash
 printf '%s\n' '[{"prompt":"夜晚，风暴中的灯塔扫过海面，海浪拍打礁石。","seed":42}]' > lighthouse.json
@@ -28,15 +32,19 @@ bash render.sh "${film[@]}" --output outputs/long30
 
 示例是简短新提示词。任务数组只能有一项，输出目录须不存在。不要同时传 `--frames`。不支持其他时长、首帧、续接、追加、旧专家调度、低显存档、Q1.5 或 2bit。原来的短片命令不加 `--seconds`。`--plan` 只做 CPU 预检，正式运行才核对显卡和可用内存。
 
-**30 秒默认只看一半。** 仍然逐步算满 8 步。第 3–7 步的第 2–37 层（层号从 0 起）筛选约一半完整视频块，保留音频、文本、视频尾块和 sink。筛选会改变细节和声音，小字容易写坏。旧灯塔样片有些转场出现叠影，原因未确定。要关闭筛选，在上述命令加 `--video-keep 100`，换一个新输出目录。
+**30 秒默认只看一半。** 仍然逐步算满 8 步。第 3–7 步的第 2–37 层（层号从 0 起）筛选约一半完整视频块，保留音频、文本、视频尾块和 sink。筛选会改变细节和声音，小字容易写坏。要关闭筛选，在上述命令加 `--video-keep 100`，换一个新输出目录。
 
-旧试验入口只拍过一条同规格灯塔长片，单张 48 GiB RTX 4090、128 GB 系统内存，默认半量从采样到写完文件 **40 分 09 秒**。整卡观测峰值 **41.119 GiB**，系统最低剩余 **20.131 GiB**。观测最长间隔 5.15 秒，可能漏掉瞬时峰值。按其中三个全量步平均 365.36 秒乘八，再加解码封装 43.48 秒，全量**推算约 49 分 26 秒**。均不含装载。新入口已做 CPU 核对，尚待实拍，全量未跑过整条。
+公开入口实测一条，种子 42。采样 2,353.27 秒，含解码封装 **2,392.40 秒（39 分 52 秒）**，不含装载。整卡观测峰值 **39.762 GiB**，启动时可用系统内存 93.45 GiB，运行中最低 **16.840 GiB**。观测最长间隔 4.14 秒，可能漏掉瞬时峰值。采样到落盘期间进程读盘 142,061,568 字节，首个模型分片也记录到打开事件，监测范围包括其他进程，无法据此确定谁打开了分片。
+
+这条原片与旧试验版同题同种子的 MP4 逐字节一致。视频及双声道音频各 30.000 秒，逐帧检查未发现黑帧或冻帧。全量整条尚未实拍。按第 1、2、8 步平均 366.38 秒乘八，再加解码封装 39.13 秒，**推算约 49 分 30 秒**。
 
 程序自动安排约 11.994 GiB 常驻显存权重、60 GiB 锁页内存和单独的 3.75 GiB 残差池（预算 4 GiB）。启动前至少需要 90 GiB 可用系统内存，运行中低于 12 GiB 中止。门槛未做边界实测。按 4096/8 调度，保持旧长片的独立门控计算。每层按 16,384 行切 19 片，DMD2 的 QKV 与输出投影按同一边界计算，5 片经两个交替缓冲区放在主机，14 片留在显卡。主流等待读入事件，写回等主流消费完成。全量注意力每次最多处理 32,768 个查询，每个查询仍看全片。
 
 一次采样用 189 个视频时间点和 1,299 个音频位置。提示词含结束标记最多 4,096 个位置，拒绝截断。分窗解码 753 帧，取前 750 帧，不补尾帧、不插帧、不接片。音频每次解码 128 行，左右各保留最多 16 行上下文，裁到每声道 1,323,000 个采样点。两轨均为 30 秒。切片思路参考 [sandpies 的 long_film](https://github.com/sandpies/ComfyUI-MAGI2-Tied-Experts/blob/acef7fe/engine/long_film.py)，独立实现，未移植第三方代码。
 
-**30 seconds at 25 fps.** The experimental `--fps 25 --seconds 30` mode accepts one 77+ text-only job at 848×480, eight steps, external DMD2 v3 g0042 and sm_89 SageAttention 2++ on one 48 GiB RTX 4090. It uses separate gate kernels and defaults to 50% video selection. Fine detail, lettering and sound may change. Use `--video-keep 100` for full attention. A single pass decodes 753 frames and keeps the first 750 with 30 seconds of stereo audio. Start with at least 90 GiB available RAM. The earlier experimental runner took 40 min 09 s from sampling to file with selection on a 128 GB host. Full attention is estimated at 49 min 26 s. The new entry has CPU checks only pending a GPU run.
+**One 30-second clip at 25 fps (750 frames).** The 77 GB model rendered [this unedited lighthouse clip](https://huggingface.co/huangserva/MAGI-2-LowBit-77GB/resolve/main/lighthouse-30s.mp4) in 39 min 52 s from sampling to MP4, excluding loading. The prompt was adapted from @johnAGI168. A few frames overlap at scene changes. The separately published showcase had those transitions corrected.
+
+Only one 848×480 text-only job at eight steps is supported on a single 48 GiB RTX 4090. Start with at least 90 GiB of available RAM. This run on a 128 GB host peaked at 39.762 GiB of sampled board usage. Available RAM fell to 16.840 GiB. The process read 135.48 MiB from storage. Use `--fps 25 --seconds 30` with the external DMD2 v3 g0042 adapter and sm_89 SageAttention 2++. The default 50% video selection can alter detail and sound. Add `--video-keep 100` for full attention. Full attention is estimated at 49 min 30 s. Only the default selection was tested end to end.
 
 ## 只看一半
 
