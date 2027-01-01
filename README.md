@@ -38,6 +38,8 @@ I requantized MAGI-2 to 2 bits, bringing the main weights down to 135 GB. In thi
 
 [只看一半和原生 25 fps 用法](1bit/README.md#只看一半)。可选的 `--video-keep 50` 默认关闭，仅支持 8 步文生视频。此例约 10.97 秒/步，招牌小字写坏了，也少了一个调料瓶。速度是校正分项计时开销后的估算。2bit 未做同样优化，本轮未重测。
 
+在同机 25 fps、130 帧的 8 步文生视频实拍中，默认全量和只看一半分别为 24.84 和 22.76 秒/步。半量采样省了 16.66 秒，但算上解码和封装，两条都用了约 206 秒。
+
 ## 版本 / Versions
 
 | 版本 | 主模型大小 | 进展 | 下载 |
@@ -364,6 +366,8 @@ python -I quant/pack.py --bf16 bf16 --int4 int4 --output rebuilt
 This unofficial MAGI-2 update requantizes both routed expert projections across 36 layers at two bits and refits 304 non-expert INT4 projection groups based on mesmertech INT4-ConvRot. The new 5.2-second noodle sample used eight steps and the external DMD2 v3 g0042 adapter. It took 94.81 seconds from sampling to MP4 on a 48 GB RTX 4090 with 128 GB system RAM. The first comparison shows the old weights above the new ones. Long-clip timings use earlier weights and experimental engines. The 41 shards total 134.78 GB. Left to right the older three-column comparison shows 4-bit, 2-bit and failed 1-bit frames. The noodles balloon during the toss and the framing changes. The [mixed reader](1bit/README.md) supports 77+ and Q1.5 snapshots. This repository contains no 77+ weights. The [92 GB experimental 1.5-bit model](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) is available on ModelScope. The complete 2-bit weights are on both ModelScope and Hugging Face. Pin a single repository revision for all downloads and retries, use a new directory and verify the entire snapshot against its SHA256SUMS.
 
 **[Resident 77+](1bit/README.md#只看一半), non-commercial use only.** On one 48 GB RTX 4090, the eight-step, 848×480 noodle clip (65 frames at 12.5 fps) went from an estimated 12.39 to 11.54 s/step with the new default expert schedule. Raw RGB and PCM matched exactly. That is close to, and slightly slower than, an earlier 2-bit run at 11.30 s/step. Earlier samples also showed slightly lower overall quality. Optional `--video-keep 50` reached an estimated 10.97 s/step on this prompt, but small lettering broke and a condiment bottle disappeared. Selection is off by default and limited to eight-step text-to-video. Estimates adjust for profiling overhead. The 2-bit engine did not receive the same changes or a new benchmark.
+
+At 25 fps and 130 frames, the eight-step text-to-video runs on the same GPU averaged 24.84 s/step with full attention and 22.76 s/step with selection. Selection saved 16.66 seconds of sampling, but both took about 206 seconds from sampling to MP4.
 
 **[Experimental 77+ low-memory mode](LOW77.md).** On a 48 GB RTX 4090 capped at 12 GB, the RAM profile required 85 GiB available before loading and took about 105 s per clip. It failed the shard access check. Disk mode is off by default. Adding `--disk` to `low77_run.py` lowers the requirement to 55 GiB. With only the 20 rotating shards on NVMe, the night market and face clips took 124.81 s and 125.33 s from sampling to MP4. Raw RGB and PCM matched the uncapped reference bit for bit. Sustained reads averaged about 2.2 GiB/s. The render cgroup peaked at 53.002 GiB including file cache. Peak sampled board usage was 8.422 GiB. Rotational drives, including USB hard disks, are rejected for streaming. USB drives and 32 GB RAM systems are unsupported. Native 12 GB cards, a 64 GiB host and the 24 GB disk profile remain untested.
 

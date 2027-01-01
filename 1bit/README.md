@@ -13,7 +13,7 @@
 | 77+ | 37.990 GiB | 34 GiB | ≥70 GiB |
 | [魔搭 Q1.5 实验版](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) | 37.990 GiB | 48 GiB | ≥70 GiB |
 
-上表是 65 帧的内存计划。实测这次 77+ 三档对照启动前可用约 92.26 GiB，未在 70 GiB 边界试拍。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
+上表是 65 帧的内存计划。这次 77+ 三档对照启动前可用约 92.26 GiB，未在 70 GiB 边界试拍。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
 
 ## 只看一半
 
@@ -37,7 +37,7 @@
 
 ### 拍两条对照
 
-按下节准备 `MODEL`、`LORA`、`opts`，在全新目录生成新版 runtime。下例用原生 25 fps。改拍 12.5 fps 时把第一行改成 `size=(--fps 12.5 --frames 65)`。两个输出目录均须事先不存在。
+按[使用说明](#使用)准备 `MODEL`、`LORA`、`opts`，在全新目录生成新版 runtime。下例用原生 25 fps。改拍 12.5 fps 时把第一行改成 `size=(--fps 12.5 --frames 65)`。两个输出目录均须事先不存在。
 
 ```bash
 size=(--fps 25 --frames 130)
@@ -56,7 +56,18 @@ bash render.sh "${opts[@]}" "${size[@]}" --video-keep 50 --output outputs/half
 
 两种帧率都输出 5.20 秒，音频每声道 229320 个样本。130 帧沿用上游做法，在 25 fps 时间轴解出 129 帧，再重复一次末帧。权重常驻显存 29.978 GiB，锁页内存 42 GiB。130 帧或启用筛选都要求通过 sm_89 SageAttention 2++ 自检，见[安装说明](../README.md)。这两个选项不接首帧、不续接、不追加任务，不支持低显存档或 Q1.5。
 
-130 帧的引擎预检下限是 70 GiB 可用系统内存。此前实拍窗口要求 93 GiB，未验证 70 GiB 边界。
+### 130 帧实测
+
+同一台 48 GB RTX 4090、128 GB 系统内存，夜市炒面、种子 42、848×480、25 fps、130 帧、8 步。用下方说明中的外置 v3 g0042，分别从公开 Python 入口启动，每档预热后各拍一条。表中使用全部 8 步的实测均值。时间不含装载和预热。显存及内存通常每 50 毫秒采样一次，装载期间最大间隔 3.64 秒，可能漏掉瞬时峰值。
+
+| 档位 | 秒/步 | 采样到 MP4（秒） | 整卡峰值（GiB） | 启动前可用内存（GiB） | 运行中最低可用内存（GiB） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 默认全量 | 24.84 | 205.88 | 38.05 | 92.86 | 43.19 |
+| 只看一半 | 22.76 | 206.16 | 38.05 | 88.06 | 38.70 |
+
+全量和半量的 8 步采样分别用时 198.75 和 182.09 秒。采样结束至写完 MP4 分别用时 7.13 和 24.07 秒。这次半量采样更快，整条耗时基本相同。每档只拍了一条，暂时不能确定后段差异的原因。
+
+启动前可用内存是实际观测值。引擎预检会拒绝低于 70 GiB 的可用系统内存，但未验证接近 70 GiB 时能否出片。运行中最低可用内存是系统剩余量，不能当作装机需求。普通 24 GB 4090 未测。
 
 筛选只在第 3–7 步、层号 2–37（从 0 开始）生效。每组最多 8192 个视频查询，各 KV 头按相关性选约一半完整的 64 行视频块，保留邻近块、全片锚点和末尾零头。音频、文字的查询与键值保持全量，每个头保留 sink。开启后检查日志中的 `VIDEO_KEEP_OK 50 [0, 0, 36, 36, 36, 36, 36, 0]`。
 
@@ -83,6 +94,8 @@ bash render.sh "${opts[@]}"
 **English.** Resident 77+ defaults to 4096 rows per batch and groups of eight blocks. Use `--expert-legacy` for 16384/1. The 16-step entry has CPU regression coverage only for this change. On a 48 GB RTX 4090 with 128 GB system RAM, the 848×480 night market clip (65 frames at 12.5 fps, seed 42, eight steps, external v3 g0042) averaged 12.44, 11.68 and 11.10 s/step for the original schedule, new default and optional selection. Replacing the profiled third step with the mean of steps 4–7 gives estimates of 12.39, 11.54 and 10.97 s/step. Both full-attention runs produced identical raw RGB and PCM. The default came close to an earlier 2-bit result (11.30 s/step), with slightly lower overall quality in earlier samples. The 2-bit engine did not receive these optimizations or a new timing run.
 
 For eight-step text-to-video, choose `--fps 12.5 --frames 65` or `--fps 25 --frames 130`. Both produce 5.20 seconds. The latter repeats the last frame once. Optional `--video-keep 50` selects about half the video KV blocks on steps 3–7 in layers 2–37 (zero-based). Audio, text and sinks are retained. Selection is off by default. It changed the audio and fine details in this one 65-frame example. Small lettering broke and a condiment bottle disappeared. Both selection and 130 frames require working sm_89 SageAttention 2++ and text-only input. Use the direct Python commands above only under equivalent external resource controls. The 70 GiB available-RAM check is not a verified minimum configuration.
+
+At 25 fps and 130 frames, the eight-step text-to-video runs on the same GPU averaged 24.84 s/step with full attention and 22.76 s/step with selection. Selection saved 16.66 seconds of sampling. Excluding loading and warmup, full attention took 205.88 s and selection took 206.16 s. Both peaked at about 38.05 GiB of sampled board memory. Available host RAM started at 92.86 and 88.06 GiB and fell to 43.19 and 38.70 GiB on a 128 GB system. These observations are specific to one clip per setting.
 
 Use a separate, complete 77+ or Q1.5 snapshot and the fast engine at 65 frames and 12.5 fps. Set up the runtime and components as described in the [main guide](../README.md), skip its Q2-only self-test and use the commands above. Full clips were tested with 77+ on a 48 GB RTX 4090. The 24 GB card is untested. Q1.5 has only been checked on CPU with this engine. The optional eight-step adapter is external. See [LICENSE](../LICENSE) and [NOTICE](../NOTICE). Non-commercial use only.
 
