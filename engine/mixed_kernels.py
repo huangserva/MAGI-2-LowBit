@@ -5,6 +5,7 @@
 Gate output RHT is undone before SwiGLU. Gains apply in _second before routing.
 """
 from functools import lru_cache
+import os
 
 import torch
 import triton
@@ -124,6 +125,41 @@ def _gate8(X,SX,Order,W,Sc,T,a,Pair,Stride:tl.constexpr,BM:tl.constexpr,BN:tl.co
     r=tile*BM+tl.arange(0,BM)
     tl.store(Pair+r[:,None]*4096+cols[None,:],g.to(tl.float16))
 
+@triton.jit
+def _gate_restore8(X,SX,Order,W,Sc,T,a,S,H,A,Scale,Stride:tl.constexpr,R:tl.constexpr,BK:tl.constexpr,I8:tl.constexpr,GROUP:tl.constexpr):
+    # Tile rows still padded to 64 as in the public plan. Each program
+    # produces a complete set of 256 gate and 256 matching up values.
+    pid=tl.program_id(0)
+    t,c=_gate_block(pid,tl.num_programs(0),8,GROUP)
+    start=t*R
+    tab=T+(a+start//64)*3
+    ri=tl.arange(0,R)
+    rows=tl.load(tab)+start%64+ri
+    live=rows<tl.load(tab+1)
+    tok=(tl.load(Order+rows,mask=live,other=0)>>3).to(tl.int64)
+    k=tl.arange(0,BK)
+    x=X+tok[:,None]*Stride+k[None,:]
+    scale=SX+tok*(Stride//512)
+    cols=c*256+tl.arange(0,256)
+    off=tl.load(tab+2)*4096+cols
+    wi=W+off[:,None]*512+k[None,:]
+    gate=kn._gemm(x,live,scale,wi,R,256,512,BK,512,"int8",False,True)*tl.load(Sc+off)[None,:]
+    g=kn._rot256(gate.to(tl.float16),H,R)
+    up=kn._gemm(x,live,scale,wi+2048*512,R,256,512,BK,512,"int8",False,True)*tl.load(Sc+off+2048)[None,:]
+    u=kn._rot256(up.to(tl.float16),H,R)
+    z=g.to(tl.float32)*tl.load(S+cols)[None,:]
+    y=u.to(tl.float32)*tl.load(S+cols+2048)[None,:]
+    z=tl.minimum(z,7.)
+    y=tl.clamp(y,-7.,7.)
+    hidden=(z*tl.sigmoid(1.702*z)*(y+1.)).to(tl.float16)
+    v=kn._rot256(hidden,H,R).to(tl.float32)
+    row=start+ri
+    if I8:
+        q=tl.maximum(tl.max(tl.abs(v),1),1.e-20)*(1./127.)
+        tl.store(Scale+row*8+c,q)
+        v=libdevice.rint(v/q[:,None]).to(tl.int8)
+    tl.store(A+row[:,None]*2048+cols[None,:],v)
+
 def schedule(fast=True):
     # Only the order and number of independent output blocks change.
     return (4096,8) if fast else (16384,1)
@@ -135,6 +171,8 @@ class Fast(kn.Fused):
         super().__init__(mode="int8",predecode=True,rows=rows,bm=64,bh=64,bn=128,
                          stages=(2,2),split=True,lanes=1,fused_route=False)
         self.alpha=alpha
+        # Opt in per Fast instance. Keep --expert-legacy on the two-launch path.
+        self.fused_gate=fast and os.getenv("MAGI77_FUSED_GATE", "0")=="1"
 
     def weights(self,gs,ds):
         self.tiers=ds[6]
@@ -142,14 +180,19 @@ class Fast(kn.Fused):
 
     def batch(self,X,SX,h,order,weight,gs,ds,table,t0,t1):
         gate,gsc,down,dsc=self.weights(gs,ds)
-        if not hasattr(self,'raw'):self.raw=X.new_empty((self.rows,4096),dtype=torch.float16)
+        if not self.fused_gate and not hasattr(self,'raw'):self.raw=X.new_empty((self.rows,4096),dtype=torch.float16)
         slots=self.slots[0]
         hid,sh,_=self.lane[0]
         step=self.rows//self.bm
         for a in range(t0,t1,step):
             n=min(step,t1-a)
-            _gate8[(n*32,)](X[:,h*512:],SX[:,h:],order,gate,gsc,table,a,self.raw,X.shape[1],self.bm,128,64,self.gate_group,num_warps=4,num_stages=2)
-            _restore[(n*self.bm//16*8,)](self.raw,sign(X.device,54321),self.h,hid,sh,n*self.bm,16,True,num_warps=4)
+            if self.fused_gate:
+                _gate_restore8[(n*16,)](X[:,h*512:],SX[:,h:],order,gate,gsc,table,a,
+                    sign(X.device,54321),self.h,hid,sh,X.shape[1],32,64,True,self.gate_group,
+                    num_warps=8,num_stages=2)
+            else:
+                _gate8[(n*32,)](X[:,h*512:],SX[:,h:],order,gate,gsc,table,a,self.raw,X.shape[1],self.bm,128,64,self.gate_group,num_warps=4,num_stages=2)
+                _restore[(n*self.bm//16*8,)](self.raw,sign(X.device,54321),self.h,hid,sh,n*self.bm,16,True,num_warps=4)
             kn._second[(n*(512//self.bn),)](hid,sh,down,dsc,order,weight,table,a,slots,
                 2048,512,8,512,self.bm,self.bn,self.bk2,self.sb2,self.mode2,False,False,self.tiers,*self.alpha,
                 num_warps=4,num_stages=2)
