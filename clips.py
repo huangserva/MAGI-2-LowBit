@@ -23,9 +23,9 @@ IMAGE_SIZES = ((848, 480), (1664, 936))
 def add_options(parser):
     group = parser.add_argument_group("Q2 fast · 多段与长片")
     group.add_argument("--steps", type=int, choices=STEPS, help="未指定为 16，每条可单独指定")
-    group.add_argument("--expert-legacy", action="store_true", help="77+ 回退原有专家调度 16384/1")
+    group.add_argument("--expert-legacy", action="store_true", help="77+ 常驻版默认 4096/8，使用此参数回退到 16384/1")
     group.add_argument("--video-keep", type=int, choices=(50,),
-                       help="实验功能，77+ 纯文生视频 8 步，中间层保留约一半视频 KV，默认全量")
+                       help="实验功能，77+ 纯文生视频 8 步，中间层保留约一半视频 KV，默认全量。开启后细节可能变化，小字容易写坏")
     group.add_argument("--fps", type=float, choices=(12.5, 25), help="原生采样帧率，默认 12.5")
     group.add_argument("--frames", type=int, choices=FRAMES, help="12.5 fps 选 65 或 189 帧，25 fps 选 130（77+）、150 或 186 帧，整批固定")
     group.add_argument("--dmd2", type=Path, help="6、8 步专用的外置 Alissonerdx g0042")

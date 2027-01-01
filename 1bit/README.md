@@ -1,6 +1,6 @@
 # MAGI-2 混合量化读端
 
-主模型 77+ 的 147,456 个专家里，116,920 个用 1bit，24,679 个用 1.5bit，5,857 个用 2bit。41 片主权重共 76,996,447,232 字节。分组尺度、逐行尺度和非专家投影也占空间。[旧图](../assets/nightmarket-4-2-1.jpg)最右边的彩色斑纹来自早期试验。此仓库只含读端，未附 77+ 权重或少步数补丁。
+主模型 77+ 的 147,456 个专家里，116,920 个用 1bit，24,679 个用 1.5bit，5,857 个用 2bit。41 片主权重共 76,996,447,232 字节。分组尺度、逐行尺度和非专家投影也占空间。[旧图](../assets/nightmarket-4-2-1.jpg)最右边的彩色斑纹来自早期试验。另行下载 77+ 权重（[魔搭](https://modelscope.cn/models/servasyy/MAGI-2-LowBit-77GB) · [Hugging Face](https://huggingface.co/huangserva/MAGI-2-LowBit-77GB)）和外置补丁。仅限非商用。
 
 **[12 GB 实验功能](../LOW77.md)** 仅支持 77+，单独使用 `low77_run.py`。主权重常驻内存时，装载前至少需要 **85 GiB 可用系统内存**，两条各约 105 秒，分片访问检查未通过。按步读盘默认关闭，显式加 `--disk` 后至少需要 **55 GiB 可用系统内存**。
 
@@ -8,31 +8,57 @@
 
 下表仍按默认入口计算。
 
-| 模型 | 显存中常驻权重 | 锁页内存 | 启动前可用系统内存 |
+| 模型 | 显存中常驻权重 | 锁页内存 | 引擎预检下限，非实测最低配置 |
 | --- | ---: | ---: | ---: |
 | 77+ | 37.990 GiB | 34 GiB | ≥70 GiB |
 | [魔搭 Q1.5 实验版](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) | 37.990 GiB | 48 GiB | ≥70 GiB |
 
-上表是 65 帧的内存计划。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
+上表是 65 帧的内存计划。实测这次 77+ 三档对照启动前可用约 92.26 GiB，未在 70 GiB 边界试拍。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
 
 ## 只看一半
 
-仅限 **77+、fast 常驻、8 步、848×480、纯文生视频**。按下节准备好 `MODEL`、`LORA`、`opts`，重新生成新版 runtime。选一个规格，先预检再拍。全量和筛选使用不同输出目录。
+**建议先用默认全量。** 77+ 常驻版默认每批 4096 行、每组 8 个块。加 `--expert-legacy` 退回 16384/1。专家调度只改变独立块的处理顺序和批次。原 16 步入口仍是 16 步，新的默认调度在该入口只做了 CPU 回归。低显存档和旧 Q1.5 保持原调度。
+
+可选的 `--video-keep 50` 默认关闭。只支持 **77+、fast 常驻、8 步、848×480、纯文生视频**。能缩短这次夜市样片的采样时间，但画面细节会变，小字容易写坏，声音也可能改变。要保留招牌、字幕或小物件时，建议用全量。
+
+### 65 帧实测
+
+单张 48 GB RTX 4090、128 GB 系统内存。夜市炒面、种子 42、848×480、65 帧、12.5 fps，外置 v3 g0042，8 步。每档预热后各拍一条。采样到 MP4 的时间含解码和封装，不含装载、预热。
+
+| 77+ 档位 | 八步原始均值 | 校正后估算 | 采样到 MP4 |
+| --- | ---: | ---: | ---: |
+| 原调度、全量 | 12.44 秒/步 | 12.39 秒/步 | 105.94 秒 |
+| 默认调度、全量 | 11.68 秒/步 | 11.54 秒/步 | 99.87 秒 |
+| 默认调度、只看一半 | 11.10 秒/步 | 10.97 秒/步 | 93.45 秒 |
+
+仅第 3 步做分项计时，额外开销较大。估算时用第 4–7 步均值代替第 3 步，仍实际计算全部 8 步。默认全量接近同机过去的 2bit 记录（11.30 秒/步），仍稍慢。2bit 未应用同样的优化，本轮未重测。过去几组样片中，77+ 的整体表现略逊于 2bit。
+
+两种全量调度在这条样片的封装前 RGB 和 PCM 逐位一致。只看一半时，人物和动作正常，招牌上的“烧烤”变成不成形的字，调料瓶消失，声音样本也有变化。一条样片无法估计问题出现的频率。
+
+### 拍两条对照
+
+按下节准备 `MODEL`、`LORA`、`opts`，在全新目录生成新版 runtime。下例用原生 25 fps。改拍 12.5 fps 时把第一行改成 `size=(--fps 12.5 --frames 65)`。两个输出目录均须事先不存在。
 
 ```bash
-size=(--fps 12.5 --frames 65)
-# 改拍原生 25 fps 时换成下行
-# size=(--fps 25 --frames 130)
+size=(--fps 25 --frames 130)
+CUDA_VISIBLE_DEVICES="" .venv/bin/python -I -B run.py "${opts[@]}" "${size[@]}" --plan
 CUDA_VISIBLE_DEVICES="" .venv/bin/python -I -B run.py "${opts[@]}" "${size[@]}" --video-keep 50 --plan
 bash render.sh "${opts[@]}" "${size[@]}" --output outputs/full
 bash render.sh "${opts[@]}" "${size[@]}" --video-keep 50 --output outputs/half
 ```
 
-两档都是 5.20 秒，音频每声道 229320 个样本。130 帧沿用上游做法，原生 25 fps 时间轴解出 129 帧，再重复一次末帧。需要约 29.978 GiB 显存放权重、42 GiB 锁页内存，引擎预检要求启动前至少 70 GiB 系统可用内存。先前 130 帧实拍窗口要求 93 GiB，尚未验证接近 70 GiB 时能否出片。130 帧或启用筛选都要求通过 sm_89 SageAttention 2++ 自检，见[安装说明](../README.md)。这两个选项不接首帧、不续接、不追加任务，不支持低显存档或 Q1.5。
+如果已有外层任务管理器提供与 `render.sh` 相同的进程组内存限制（94 GiB、禁用交换）、离线环境和独占显卡保护，请用下面的公开 Python 入口代替最后两行，避免创建嵌套任务。
 
-默认计算全量注意力。`--video-keep 50` 只在第 3 到第 7 步、层号 2 到 37（从 0 开始）筛选。每组最多 8192 个视频查询，各 KV 头按相关性选约一半完整的 64 行视频块，保留邻近块、全片锚点和末尾零头。音频和文字作为查询与键值都保留全量，保留每个头的 sink。全部 8 步仍实算。检查日志中 `VIDEO_KEEP_OK 50 [0, 0, 36, 36, 36, 36, 36, 0]`。筛选、重排也花时间，短片未必更快。远处细节、跨镜头一致性、声音和口型都要看同题同种子的实片。
+```bash
+.venv/bin/python -I -B run.py "${opts[@]}" "${size[@]}" --output outputs/full
+.venv/bin/python -I -B run.py "${opts[@]}" "${size[@]}" --video-keep 50 --output outputs/half
+```
 
-77+ 的上述常驻入口默认每批 4096 行、每组 8 个块。需要回退时加 `--expert-legacy`，恢复 16384/1。原 16 步默认入口本来就用 16384/1，单加该参数不会切换入口。旧试验用的 MAGI25 调度环境变量不再生效。专家调度只重新排独立块，先前设备小测逐位相同。公开版合并后的两档目前通过 CPU 检查，整片速度、音画逐位核对及筛选版画质仍待上卡。旧试验中 130 帧全量和更长片的筛选已分别出过片。
+两种帧率都输出 5.20 秒，音频每声道 229320 个样本。130 帧沿用上游做法，在 25 fps 时间轴解出 129 帧，再重复一次末帧。权重常驻显存 29.978 GiB，锁页内存 42 GiB。130 帧或启用筛选都要求通过 sm_89 SageAttention 2++ 自检，见[安装说明](../README.md)。这两个选项不接首帧、不续接、不追加任务，不支持低显存档或 Q1.5。
+
+130 帧的引擎预检下限是 70 GiB 可用系统内存。此前实拍窗口要求 93 GiB，未验证 70 GiB 边界。
+
+筛选只在第 3–7 步、层号 2–37（从 0 开始）生效。每组最多 8192 个视频查询，各 KV 头按相关性选约一半完整的 64 行视频块，保留邻近块、全片锚点和末尾零头。音频、文字的查询与键值保持全量，每个头保留 sink。开启后检查日志中的 `VIDEO_KEEP_OK 50 [0, 0, 36, 36, 36, 36, 36, 0]`。
 
 调度参考 [Triton 分块教程](https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html)。视频分块与条件保护借鉴 [Sol-Attn](https://owen718.github.io/pubs/43-2026-arxiv-solattn/)、[kijai 的 H3 实验](https://github.com/kijai/ComfyUI-SolAttn_triton)、[RLD](https://github.com/sdpwh7-ux/rld-magi2-turbo)、[Spark 选项](https://github.com/alisson-anjos/MAGI-2-ComfyUI/blob/main/ATTENTION.md)和 [FLARE 说明](https://huggingface.co/acronjob/MAGI-2-NVFP4-TP4-FLARE)的思路。筛选与调度改动自行编写，未移植这些项目代码或增加其依赖，未采用跨步预测。Triton 和 RLD 代码标注 MIT，Alissonerdx 与 FLARE 标注 MAGI 社区许可。Sol-Attn 论文只作方法参考，查阅的 [H3 版本 5e2a2a09](https://github.com/kijai/ComfyUI-SolAttn_triton/tree/5e2a2a09) 未附许可文件，后来的主分支另标 Apache-2.0。沿用 [MAGI 非商用协议](../LICENSE)和[现有第三方许可](../THIRD_PARTY_LICENSES.md)。
 
@@ -54,7 +80,9 @@ bash render.sh "${opts[@]}"
 
 `test_mixed.py` 依赖推理环境中的 PyTorch 和 Triton，使用 CPU 解释器。它检查 36 层专家映射、外置补丁、路由和第 3 层的部分真实权重。`--plan` 只核对元数据、侧文件摘要及内存预算。正式装载时边读边核对每片的完整 SHA-256。程序会拒绝未知格式、混用的补偿表、档内编号错位和长度不符的码流。旧 Q1.5 的部分层没有 1bit 专家，按该包自己的分配表处理。输出文件名沿用 `q2-01-42-s8.mp4`，请以模型目录和日志里的 `Mixed experts` 行确认版本。
 
-**English.** For resident 77+ eight-step text-to-video, use `--fps 12.5 --frames 65` or `--fps 25 --frames 130`. Both produce 5.2 seconds. The 25 fps decoder repeats the last frame once. Add `--video-keep 50` to select about half the video KV blocks on steps 3–7 in layers 2–37 (zero-based). Audio, text and sinks are retained. Selection is off by default, may change both audio and video, and may cost more on short clips. Both selection and 130 frames require working sm_89 SageAttention 2++. Use `--expert-legacy` to revert grouped expert scheduling. The combined entry has CPU coverage only. Earlier 130-frame trials required 93 GiB available system RAM in the test wrapper, and the engine's 70 GiB minimum is untested at the boundary.
+**English.** Resident 77+ defaults to 4096 rows per batch and groups of eight blocks. Use `--expert-legacy` for 16384/1. The 16-step entry has CPU regression coverage only for this change. On a 48 GB RTX 4090 with 128 GB system RAM, the 848×480 night market clip (65 frames at 12.5 fps, seed 42, eight steps, external v3 g0042) averaged 12.44, 11.68 and 11.10 s/step for the original schedule, new default and optional selection. Replacing the profiled third step with the mean of steps 4–7 gives estimates of 12.39, 11.54 and 10.97 s/step. Both full-attention runs produced identical raw RGB and PCM. The default came close to an earlier 2-bit result (11.30 s/step), with slightly lower overall quality in earlier samples. The 2-bit engine did not receive these optimizations or a new timing run.
+
+For eight-step text-to-video, choose `--fps 12.5 --frames 65` or `--fps 25 --frames 130`. Both produce 5.20 seconds. The latter repeats the last frame once. Optional `--video-keep 50` selects about half the video KV blocks on steps 3–7 in layers 2–37 (zero-based). Audio, text and sinks are retained. Selection is off by default. It changed the audio and fine details in this one 65-frame example. Small lettering broke and a condiment bottle disappeared. Both selection and 130 frames require working sm_89 SageAttention 2++ and text-only input. Use the direct Python commands above only under equivalent external resource controls. The 70 GiB available-RAM check is not a verified minimum configuration.
 
 Use a separate, complete 77+ or Q1.5 snapshot and the fast engine at 65 frames and 12.5 fps. Set up the runtime and components as described in the [main guide](../README.md), skip its Q2-only self-test and use the commands above. Full clips were tested with 77+ on a 48 GB RTX 4090. The 24 GB card is untested. Q1.5 has only been checked on CPU with this engine. The optional eight-step adapter is external. See [LICENSE](../LICENSE) and [NOTICE](../NOTICE). Non-commercial use only.
 

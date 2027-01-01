@@ -109,7 +109,16 @@ class Release(unittest.TestCase):
         self.assertEqual(digest(sample(sampler,16)),expected)
         print("16-step proxy video/audio SHA-256", *expected)
 
-    def trace(self, module, flags):
+    def test_resident_77_schedule(self):
+        for flags, fast in (([], True), (["--expert-legacy"], False)):
+            calls, *rest = self.trace(run, flags, variant="77+")
+            self.assertEqual([item[1][4] for item in calls], [1,16])
+            self.assertIs(rest[-1], fast)
+        self.assertIsNone(self.trace(run, [], variant="Q1.5")[-1])
+        with self.assertRaisesRegex(ValueError, "expert-legacy"):
+            self.trace(run, ["--expert-legacy"], variant="Q1.5")
+
+    def trace(self, module, flags, variant=None):
         calls = []
         out = self.path / str(len(list(self.path.iterdir())))
         session = Mock()
@@ -121,7 +130,7 @@ class Release(unittest.TestCase):
                 return stack.enter_context(patch.object(obj,name,**kw))
             stub(sys,"argv",new=["run.py","--model","model","--output",str(out),*flags])
             stub(module.weights,"inspect_checkpoint",return_value=[])
-            plan = stub(module.loader4090,"plan",return_value=([],39<<30,86<<30))
+            plan = stub(module.loader4090,"plan",return_value=(SimpleNamespace(variant=variant),39<<30,86<<30))
             stub(module.loader4090,"protect")
             stub(module,"available",return_value=99)
             stub(torch.cuda,"mem_get_info",return_value=(47<<30,48<<30))
@@ -140,7 +149,7 @@ class Release(unittest.TestCase):
                 module._render()
             session.close.assert_called_once()
             return (calls, plan.call_args, load.call_args, sorted(p.name for p in out.iterdir()),
-                    stream.expert_mode,session.pipe.watch.report.call_count)
+                    stream.expert_mode,session.pipe.watch.report.call_count,vars(session.pipe).get("fast77"))
 
     def test_cli_errors_before_loading(self):
         short = self.path/"old.safetensors"

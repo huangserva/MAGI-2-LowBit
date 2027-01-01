@@ -118,6 +118,8 @@ def _render():
     files = weights.inspect_checkpoint(args.model)
     specs, gpu, host = loader4090.plan(files, 40, 87, checks={})
     variant = getattr(specs, "variant", None)
+    if args.expert_legacy and variant != "77+":
+        raise ValueError("--expert-legacy 只支持 77+")
     if variant:
         if args.engine != "fast":
             raise ValueError("Mixed experts require --engine fast")
@@ -145,6 +147,8 @@ def _render():
     swap = weights.Swap(16, 512, True, True, 87, 40)
     boot = time.perf_counter()
     session = lowbit4090.load_resident(files, device, gpu_gib=40, host_gib=87)
+    if variant == "77+":
+        session.pipe.fast77 = not args.expert_legacy
 
     print("LOAD_SEC", time.perf_counter() - boot, flush=True)
 
