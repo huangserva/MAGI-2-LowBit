@@ -187,8 +187,7 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         planner = profile.plan if profile else loader4090.plan
         specs, gpu, host = planner(files, gpu_cap, host_cap, checks={}, rolling=rolling)
         variant = getattr(specs, "variant", None)
-        if getattr(args, "expert_legacy", False) and variant != "77+":
-            raise ValueError("--expert-legacy 只支持 77+")
+        experts = None if profile else clips.resident_experts(args, variant)
         if (keep or args.frames == 130) and variant != "77+":
             raise ValueError("130 帧和 --video-keep 只支持 77+")
         if variant:
@@ -281,8 +280,8 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
     boot = time.perf_counter()
     extra = {"profile": profile} if profile else {}
     session = loader4090.load_resident(files, device, gpu_cap, host_cap, rolling=rolling, **extra)
-    if variant == "77+" and not profile:
-        session.pipe.fast77 = not getattr(args, "expert_legacy", False)
+    if experts is not None:
+        session.pipe.fast77, session.pipe.fused_gate77 = experts
     print("LOAD_SEC", time.perf_counter() - boot, flush=True)
 
     def sample(job, first, warm=False):

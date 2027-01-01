@@ -121,6 +121,9 @@ def routing():
 
 
 def test(root, patch_path):
+    assert not mk.Fast((1., 1., 1.), fast=False, fused_gate=True).fused_gate
+    assert not mk.Fast((1., 1., 1.), fast=True, fused_gate=False).fused_gate
+    assert mk.Fast((1., 1., 1.), fast=True, fused_gate=True).fused_gate
     files = weights.inspect_checkpoint(root)
     checks = {}
     specs, gpu, host = ld.plan(files, 40, 87, checks=checks)

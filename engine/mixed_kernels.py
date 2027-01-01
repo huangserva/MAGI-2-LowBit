@@ -5,7 +5,6 @@
 Gate output RHT is undone before SwiGLU. Gains apply in _second before routing.
 """
 from functools import lru_cache
-import os
 
 import torch
 import triton
@@ -166,13 +165,13 @@ def schedule(fast=True):
 
 
 class Fast(kn.Fused):
-    def __init__(self,alpha,fast=True):
+    def __init__(self,alpha,fast=True,*,fused_gate=False):
         rows,self.gate_group=schedule(fast)
         super().__init__(mode="int8",predecode=True,rows=rows,bm=64,bh=64,bn=128,
                          stages=(2,2),split=True,lanes=1,fused_route=False)
         self.alpha=alpha
-        # Opt in per Fast instance. Keep --expert-legacy on the two-launch path.
-        self.fused_gate=fast and os.getenv("MAGI77_FUSED_GATE", "0")=="1"
+        # Only the resident 77+ entry enables fusion. Legacy always uses two launches.
+        self.fused_gate=fast and fused_gate
 
     def weights(self,gs,ds):
         self.tiers=ds[6]

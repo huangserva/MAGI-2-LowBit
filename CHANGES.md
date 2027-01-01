@@ -2,6 +2,13 @@
 
 **Based on MAGI-2.** 本项目是在 [Sand AI MAGI-2](https://huggingface.co/sand-ai/MAGI-2) 基础上修改的非官方版本。未获官方背书。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved.
 
+## 77+ 常驻版门控合并 / Fused gates for resident 77+
+
+- `engine/mixed_kernels.py` 和 `engine/hm_q2.py` 把路由专家门控乘法、旋转还原、激活及 INT8 转换合为一次调用，保留原来的半精度舍入。沿用 HmAI、mesmerlord、FlashInfer 相关实现与署名。
+- `clips.py`、`run.py`、`extended.py` 默认只在 77+ 常驻版启用。增加 `--no-fused-gate`，保留 `--expert-legacy`。更新入口、低显存和混合权重测试、两份 README、NOTICE 和清单。权重及外置补丁不变。
+
+Resident 77+ now fuses gate projection, inverse rotation, activation and INT8 conversion in one kernel. Both rollback options use the original pair of kernels. Low-memory mode, Q1.5 and 2-bit execution are unchanged.
+
 ## 77+ 运行时修改 / 77+ runtime changes
 
 - `clips.py`、`extended.py`、`mux.py`、`engine/loader4090.py` 新增 77+ 原生 25 fps、130 帧常驻入口和参数检查。
@@ -9,7 +16,7 @@
 - `engine/hm_attention.py` 与新增的 `engine/sparse25.py` 提供默认关闭的视频块筛选。思路来源见 [1bit/README.md](1bit/README.md#只看一半)。独立编写筛选逻辑，不包含参考项目的源代码。
 - 修改 `test_release.py`、`test_native.py`，新增 `test_sparse25.py`，更新两份 README 和校验清单。未更改或随附主模型及外置适配器。
 
-**English.** The resident 77+ path adds native 130-frame 25 fps output, opt-in video KV selection for eight-step text-to-video, and grouped expert scheduling with a legacy switch. Optional selection rejects clean first frames, including direct sampler calls. Only the explicit schedule switch is used. See [usage and references](1bit/README.md#只看一半) and [NOTICE](NOTICE). The default resident schedule also applies to the original 16-step 77+ entry, which has CPU regression coverage. See the mixed guide for eight-step results and limitations on a 48 GB RTX 4090.
+**English.** The resident 77+ path adds native 130-frame 25 fps output, opt-in video KV selection for eight-step text-to-video, and grouped expert scheduling with a legacy switch. Optional selection rejects clean first frames, including direct sampler calls. See [usage and references](1bit/README.md#只看一半) and [NOTICE](NOTICE). The default resident schedule also applies to the original 16-step 77+ entry, which has CPU regression coverage. See the mixed guide for eight-step results and limitations on a 48 GB RTX 4090.
 
 ## 接收者须知
 

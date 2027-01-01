@@ -254,6 +254,8 @@ class Test77(unittest.TestCase):
             self.assertEqual(kw['profile'].target,12)
             return SimpleNamespace(pipe=SimpleNamespace(watch=Mock()),close=Mock())
         def sample(*a,**kw):
+            self.assertFalse(hasattr(kw['session'].pipe, 'fast77'))
+            self.assertFalse(hasattr(kw['session'].pipe, 'fused_gate77'))
             events.append(('sample',a[7],a[8]))
             return None,None
         def finish(*a,tail=None,**kw):

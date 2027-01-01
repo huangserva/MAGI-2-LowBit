@@ -130,3 +130,12 @@ and RLD (MIT), the Sol-Attn paper, kijai's H3 experiment (reviewed snapshot
 5e2a2a09 had no LICENSE), Alissonerdx's Spark option and the FLARE model
 card (MAGI community terms). No source code was incorporated from those
 references for these changes. Links and scope appear in 1bit/README.md.
+
+Resident 77+ fused gate
+-----------------------
+The local fused gate in engine/mixed_kernels.py combines the existing
+expert projection, rotation and INT8 conversion. It uses the existing
+HmAI (Hearmeman24), mesmerlord and FlashInfer-derived backend components.
+Their notices and license terms above remain applicable. The modified
+MAGI-2 engine remains subject to the MAGI Model Community License v1.0
+(non-commercial). No additional model weights are distributed here.

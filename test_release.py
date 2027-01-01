@@ -110,13 +110,17 @@ class Release(unittest.TestCase):
         print("16-step proxy video/audio SHA-256", *expected)
 
     def test_resident_77_schedule(self):
-        for flags, fast in (([], True), (["--expert-legacy"], False)):
+        for flags, expected in (([], (True, True)), (["--no-fused-gate"], (True, False)),
+                                (["--expert-legacy"], (False, False)),
+                                (["--expert-legacy", "--no-fused-gate"], (False, False))):
             calls, *rest = self.trace(run, flags, variant="77+")
             self.assertEqual([item[1][4] for item in calls], [1,16])
-            self.assertIs(rest[-1], fast)
-        self.assertIsNone(self.trace(run, [], variant="Q1.5")[-1])
-        with self.assertRaisesRegex(ValueError, "expert-legacy"):
-            self.trace(run, ["--expert-legacy"], variant="Q1.5")
+            self.assertEqual(rest[-1], expected)
+        for variant in ("Q1.5", None):
+            self.assertEqual(self.trace(run, [], variant=variant)[-1], (None, None))
+            for flag in ("--expert-legacy", "--no-fused-gate"):
+                with self.assertRaisesRegex(ValueError, flag):
+                    self.trace(run, [flag], variant=variant)
 
     def trace(self, module, flags, variant=None):
         calls = []
@@ -149,7 +153,8 @@ class Release(unittest.TestCase):
                 module._render()
             session.close.assert_called_once()
             return (calls, plan.call_args, load.call_args, sorted(p.name for p in out.iterdir()),
-                    stream.expert_mode,session.pipe.watch.report.call_count,vars(session.pipe).get("fast77"))
+                    stream.expert_mode,session.pipe.watch.report.call_count,
+                    (vars(session.pipe).get("fast77"), vars(session.pipe).get("fused_gate77")))
 
     def test_cli_errors_before_loading(self):
         short = self.path/"old.safetensors"

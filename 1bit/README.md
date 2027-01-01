@@ -13,27 +13,28 @@
 | 77+ | 37.990 GiB | 34 GiB | ≥70 GiB |
 | [魔搭 Q1.5 实验版](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) | 37.990 GiB | 48 GiB | ≥70 GiB |
 
-上表是 65 帧的内存计划。这次 77+ 三档对照启动前可用约 92.26 GiB，未在 70 GiB 边界试拍。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
+上表是 65 帧的内存计划。前后两次 77+ 对照启动前分别可用约 92.26 和 93.57 GiB，未在 70 GiB 边界试拍。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
 
 ## 只看一半
 
-**建议先用默认全量。** 77+ 常驻版默认每批 4096 行、每组 8 个块。加 `--expert-legacy` 退回 16384/1。专家调度只改变独立块的处理顺序和批次。原 16 步入口仍是 16 步，新的默认调度在该入口只做了 CPU 回归。低显存档和旧 Q1.5 保持原调度。
+**建议先用默认全量。** 77+ 常驻版默认用 4096/8 专家调度，并将门控计算和还原合为一次调用。加 `--no-fused-gate` 只关闭合并，保留上一版的 4096/8。加 `--expert-legacy` 同时关闭合并并退回 16384/1。低显存档和 Q1.5 不变。 原 16 步入口仍是 16 步，该入口的合并门控只做了 CPU 回归。
 
 可选的 `--video-keep 50` 默认关闭。只支持 **77+、fast 常驻、8 步、848×480、纯文生视频**。能缩短这次夜市样片的采样时间，但画面细节会变，小字容易写坏，声音也可能改变。要保留招牌、字幕或小物件时，建议用全量。
 
 ### 65 帧实测
 
-单张 48 GB RTX 4090、128 GB 系统内存。夜市炒面、种子 42、848×480、65 帧、12.5 fps，外置 v3 g0042，8 步。每档预热后各拍一条。采样到 MP4 的时间含解码和封装，不含装载、预热。
+单张 48 GB RTX 4090、128 GB 系统内存。夜市炒面、种子 42、848×480、65 帧、12.5 fps，外置 v3 g0042，8 步。每档预热后各拍一条。采样到 MP4 含解码和封装，不含装载和预热。
 
-| 77+ 档位 | 八步原始均值 | 校正后估算 | 采样到 MP4 |
-| --- | ---: | ---: | ---: |
-| 原调度、全量 | 12.44 秒/步 | 12.39 秒/步 | 105.94 秒 |
-| 默认调度、全量 | 11.68 秒/步 | 11.54 秒/步 | 99.87 秒 |
-| 默认调度、只看一半 | 11.10 秒/步 | 10.97 秒/步 | 93.45 秒 |
+| 测试 | 77+ 档位 | 秒/步 | 采样到 MP4 |
+| --- | --- | ---: | ---: |
+| 前一窗 | 原调度、全量 | 12.39（估算） | 105.94 秒 |
+| 前一窗 | 4096/8、只看一半、未合并 | 10.97（估算） | 93.45 秒 |
+| 本窗 | 上一版默认、全量 | 11.44 | 97.76 秒 |
+| 本窗 | 本版默认、全量、合并门控 | 11.20 | 94.56 秒 |
 
-仅第 3 步做分项计时，额外开销较大。估算时用第 4–7 步均值代替第 3 步，仍实际计算全部 8 步。默认全量接近同机过去的 2bit 记录（11.30 秒/步），仍稍慢。2bit 未应用同样的优化，本轮未重测。过去几组样片中，77+ 的整体表现略逊于 2bit。
+前一窗在第 3 步做了分项计时。表中前两行用第 4–7 步均值代替第 3 步，八步原始均值分别为 12.44、11.10 秒。本窗两条未插分项计时，采样总时间分别为 91.55、89.57 秒，除以 8 得到表中后两行。两窗全部实算 8 步。只比较本窗两条，合并门控平均每步省约 0.248 秒，音视频潜变量、封装前 RGB 和 PCM 逐位一致。
 
-两种全量调度在这条样片的封装前 RGB 和 PCM 逐位一致。只看一半时，人物和动作正常，招牌上的“烧烤”变成不成形的字，调料瓶消失，声音样本也有变化。一条样片无法估计问题出现的频率。
+本版全量与同机早先的 2bit 记录（11.30 秒/步）速度相当。2bit 未做同样优化，本轮未重测。过去几组样片里，77+ 整体表现略逊于 2bit。前一窗只看一半时，人物和动作正常，招牌上的“烧烤”变成不成形的字，调料瓶消失，声音也有变化。一条样片无法估计问题出现的频率。
 
 ### 拍两条对照
 
@@ -58,14 +59,14 @@ bash render.sh "${opts[@]}" "${size[@]}" --video-keep 50 --output outputs/half
 
 ### 130 帧实测
 
-同一台 48 GB RTX 4090、128 GB 系统内存，夜市炒面、种子 42、848×480、25 fps、130 帧、8 步。用下方说明中的外置 v3 g0042，分别从公开 Python 入口启动，每档预热后各拍一条。表中使用全部 8 步的实测均值。时间不含装载和预热。显存及内存通常每 50 毫秒采样一次，装载期间最大间隔 3.64 秒，可能漏掉瞬时峰值。
+同一台 48 GB RTX 4090、128 GB 系统内存，夜市炒面、种子 42、848×480、25 fps、130 帧、8 步，外置 v3 g0042。以下各条均用 4096/8、未合并门控，对应本版加 `--no-fused-gate`。**本版默认门控在 130 帧的全量和半量都未实拍。** 表中使用全部 8 步，时间不含装载、预热。整卡和内存通常每 50 毫秒采样一次，观测间隔最长 5.59 秒，可能漏掉瞬时峰值。
 
 | 档位 | 秒/步 | 采样到 MP4（秒） | 整卡峰值（GiB） | 启动前可用内存（GiB） | 运行中最低可用内存（GiB） |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 默认全量 | 24.84 | 205.88 | 38.05 | 92.86 | 43.19 |
-| 只看一半 | 22.76 | 206.16 | 38.05 | 88.06 | 38.70 |
+| 全量，首次 | 24.84 | 205.88 | 38.05 | 92.86 | 43.19 |
+| 只看一半，复测一次 | 22.72 | 188.72 | 38.05 | 93.88 | 46.87 |
 
-全量和半量的 8 步采样分别用时 198.75 和 182.09 秒。采样结束至写完 MP4 分别用时 7.13 和 24.07 秒。这次半量采样更快，整条耗时基本相同。每档只拍了一条，暂时不能确定后段差异的原因。
+首次全量采样 198.75 秒，后段 7.13 秒。首次只看一半共 206.16 秒，采样 182.09 秒，后段偶尔变慢，用了 24.07 秒。只重测了一次半量，采样 181.80 秒，后段 6.92 秒。首次同机有人压片，不能据此确定原因。
 
 启动前可用内存是实际观测值。引擎预检会拒绝低于 70 GiB 的可用系统内存，但未验证接近 70 GiB 时能否出片。运行中最低可用内存是系统剩余量，不能当作装机需求。普通 24 GB 4090 未测。
 
@@ -91,11 +92,13 @@ bash render.sh "${opts[@]}"
 
 `test_mixed.py` 依赖推理环境中的 PyTorch 和 Triton，使用 CPU 解释器。它检查 36 层专家映射、外置补丁、路由和第 3 层的部分真实权重。`--plan` 只核对元数据、侧文件摘要及内存预算。正式装载时边读边核对每片的完整 SHA-256。程序会拒绝未知格式、混用的补偿表、档内编号错位和长度不符的码流。旧 Q1.5 的部分层没有 1bit 专家，按该包自己的分配表处理。输出文件名沿用 `q2-01-42-s8.mp4`，请以模型目录和日志里的 `Mixed experts` 行确认版本。
 
-**English.** Resident 77+ defaults to 4096 rows per batch and groups of eight blocks. Use `--expert-legacy` for 16384/1. The 16-step entry has CPU regression coverage only for this change. On a 48 GB RTX 4090 with 128 GB system RAM, the 848×480 night market clip (65 frames at 12.5 fps, seed 42, eight steps, external v3 g0042) averaged 12.44, 11.68 and 11.10 s/step for the original schedule, new default and optional selection. Replacing the profiled third step with the mean of steps 4–7 gives estimates of 12.39, 11.54 and 10.97 s/step. Both full-attention runs produced identical raw RGB and PCM. The default came close to an earlier 2-bit result (11.30 s/step), with slightly lower overall quality in earlier samples. The 2-bit engine did not receive these optimizations or a new timing run.
+**English.** Resident 77+ now uses 4096/8 expert scheduling with fused gates. Use `--no-fused-gate` to keep 4096/8 with separate kernels or `--expert-legacy` for the original 16384/1 schedule with separate kernels. Low-memory mode and Q1.5 are unchanged.
+
+On one 48 GB RTX 4090 with 128 GB RAM, the 848×480 night market clip used 65 frames at 12.5 fps, seed 42 and eight steps. An earlier run put the original schedule at 12.39 s/step after adjusting for profiling overhead. In a new session, sampling time divided by eight was 11.44 s/step for the previous default and about 11.20 s/step with fusion. Both used full attention. Video and audio latents, raw RGB and PCM matched bit for bit. Speed was comparable to an earlier 2-bit result of 11.30 s/step on the same machine. The 2-bit engine did not receive these changes or a new benchmark. Earlier samples showed slightly lower overall quality with 77+. The original 16-step entry has CPU coverage only for this change.
 
 For eight-step text-to-video, choose `--fps 12.5 --frames 65` or `--fps 25 --frames 130`. Both produce 5.20 seconds. The latter repeats the last frame once. Optional `--video-keep 50` selects about half the video KV blocks on steps 3–7 in layers 2–37 (zero-based). Audio, text and sinks are retained. Selection is off by default. It changed the audio and fine details in this one 65-frame example. Small lettering broke and a condiment bottle disappeared. Both selection and 130 frames require working sm_89 SageAttention 2++ and text-only input. Use the direct Python commands above only under equivalent external resource controls. The 70 GiB available-RAM check is not a verified minimum configuration.
 
-At 25 fps and 130 frames, the eight-step text-to-video runs on the same GPU averaged 24.84 s/step with full attention and 22.76 s/step with selection. Selection saved 16.66 seconds of sampling. Excluding loading and warmup, full attention took 205.88 s and selection took 206.16 s. Both peaked at about 38.05 GiB of sampled board memory. Available host RAM started at 92.86 and 88.06 GiB and fell to 43.19 and 38.70 GiB on a 128 GB system. These observations are specific to one clip per setting.
+The 130-frame tests at 25 fps and eight steps used separate gate kernels. A single repeat with video selection took **188.72 s** from sampling to MP4. The previous run took 206.16 s, mostly because post-sampling work took 24.07 s then and 6.92 s on the repeat. Neither 130-frame mode has been filmed with fused gates. Use `--no-fused-gate` to reproduce those settings. Full attention took 205.88 s at 24.84 s/step. Selection averaged 22.72 s/step on the repeat. Both peaked at about 38.05 GiB of sampled board memory. Available RAM started at 92.86 and 93.88 GiB and fell to 43.19 and 46.87 GiB respectively.
 
 Use a separate, complete 77+ or Q1.5 snapshot and the fast engine at 65 frames and 12.5 fps. Set up the runtime and components as described in the [main guide](../README.md), skip its Q2-only self-test and use the commands above. Full clips were tested with 77+ on a 48 GB RTX 4090. The 24 GB card is untested. Q1.5 has only been checked on CPU with this engine. The optional eight-step adapter is external. See [LICENSE](../LICENSE) and [NOTICE](../NOTICE). Non-commercial use only.
 

@@ -24,6 +24,8 @@ def add_options(parser):
     group = parser.add_argument_group("Q2 fast · 多段与长片")
     group.add_argument("--steps", type=int, choices=STEPS, help="未指定为 16，每条可单独指定")
     group.add_argument("--expert-legacy", action="store_true", help="77+ 常驻版默认 4096/8，使用此参数回退到 16384/1")
+    group.add_argument("--no-fused-gate", action="store_true",
+                       help="77+ 常驻版关闭门控合并，保留 4096/8 调度。--expert-legacy 会同时关闭门控合并")
     group.add_argument("--video-keep", type=int, choices=(50,),
                        help="实验功能，77+ 纯文生视频 8 步，中间层保留约一半视频 KV，默认全量。开启后细节可能变化，小字容易写坏")
     group.add_argument("--fps", type=float, choices=(12.5, 25), help="原生采样帧率，默认 12.5")
@@ -35,6 +37,21 @@ def add_options(parser):
                        help="续接也照用清单种子（未填为 42），可能导致片尾回跳和过饱和")
     group.add_argument("--inbox", type=Path, help="运行时追加清单的专用目录")
     group.add_argument("--idle-seconds", type=int, help="队列耗尽后等候秒数，默认 30")
+
+
+def resident_experts(args, variant):
+    """Use the same validated settings for the plan and the loaded pipeline."""
+    legacy = getattr(args, "expert_legacy", False)
+    separate = getattr(args, "no_fused_gate", False)
+    if variant != "77+":
+        if legacy or separate:
+            raise ValueError("--expert-legacy 和 --no-fused-gate 只支持 77+ 常驻版")
+        return None
+    fast = not legacy
+    fused = fast and not separate
+    print("77+ experts", "4096/8" if fast else "16384/1",
+          "gate", "fused" if fused else "separate", flush=True)
+    return fast, fused
 
 
 def check_inbox(box):
