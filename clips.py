@@ -22,12 +22,13 @@ IMAGE_SIZES = ((848, 480), (1664, 936))
 
 def add_options(parser):
     group = parser.add_argument_group("Q2 fast · 多段与长片")
-    group.add_argument("--steps", type=int, choices=STEPS, help="未指定为 16，每条可单独指定")
-    group.add_argument("--expert-legacy", action="store_true", help="77+ 常驻版默认 4096/8，使用此参数回退到 16384/1")
+    group.add_argument("--steps", type=int, choices=STEPS, help="短片未指定为 16，每条可单独指定。30 秒固定 8 步")
+    group.add_argument("--expert-legacy", action="store_true", help="77+ 短片常驻版默认 4096/8，使用此参数回退到 16384/1")
     group.add_argument("--no-fused-gate", action="store_true",
                        help="77+ 常驻版关闭门控合并，保留 4096/8 调度。--expert-legacy 会同时关闭门控合并")
-    group.add_argument("--video-keep", type=int, choices=(50,),
-                       help="实验功能，77+ 纯文生视频 8 步，中间层保留约一半视频 KV，默认全量。开启后细节可能变化，小字容易写坏")
+    group.add_argument("--seconds", type=int, help="仅支持 77+ 单条 30 秒，须加 --fps 25 和 --dmd2，固定 8 步")
+    group.add_argument("--video-keep", type=int, choices=(50, 100),
+                       help="实验功能，77+ 纯文生视频 8 步，短片默认全量，30 秒默认 50，只有 30 秒可传 100 关闭筛选。筛选可能改变细节和小字")
     group.add_argument("--fps", type=float, choices=(12.5, 25), help="原生采样帧率，默认 12.5")
     group.add_argument("--frames", type=int, choices=FRAMES, help="12.5 fps 选 65 或 189 帧，25 fps 选 130（77+）、150 或 186 帧，整批固定")
     group.add_argument("--dmd2", type=Path, help="6、8 步专用的外置 Alissonerdx g0042")
@@ -88,6 +89,22 @@ def read_regular(path, limit):
 
 
 def configure(args):
+    duration = getattr(args, "seconds", None)
+    if duration is not None:
+        if duration != 30 or args.fps != 25 or args.frames is not None:
+            raise ValueError("长片仅支持 --fps 25 --seconds 30，固定输出 750 帧，请勿合用 --frames")
+        if args.engine != "fast" or args.steps not in (None, 8) or not args.dmd2:
+            raise ValueError("30 秒仅支持 77+ fast 常驻版、8 步和 --dmd2 指定的 v3 g0042")
+        if (args.chain or args.first_frame or args.inbox or args.idle_seconds is not None
+                or args.force_same_seed or getattr(args, "expert_legacy", False)):
+            raise ValueError("30 秒仅支持 4096/8 单条纯文生视频，不支持首帧、续接、追加或旧调度")
+        if args.output.exists() or args.output.is_symlink():
+            raise ValueError("--output 须为新目录")
+        args.frames, args.steps = 750, 8
+        args.video_keep = 50 if args.video_keep is None else args.video_keep
+        return True
+    if getattr(args, "video_keep", None) == 100:
+        raise ValueError("--video-keep 100 只用于关闭 30 秒档筛选，短片全量请省略 --video-keep")
     if not args.chain and all(x is None for x in (
             getattr(args, "video_keep", None), args.fps, args.steps, args.frames, args.dmd2, args.first_frame, args.inbox, args.idle_seconds)):
         if args.force_same_seed:
@@ -156,6 +173,8 @@ def read(path, args, default, offset=0):
         rows = json.loads(read_regular(path, 1_000_000).decode("utf-8"))
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_CLIPS - offset:
         raise ValueError(f"请提供非空任务数组，本次最多还能接收 {MAX_CLIPS-offset} 条")
+    if getattr(args, "seconds", None) is not None and (offset or len(rows) != 1):
+        raise ValueError("30 秒仅允许单条任务")
     if not offset and args.chain and len(rows) == 1 and not args.inbox:
         raise ValueError("--chain 需要多条任务或 --inbox")
     jobs = []
@@ -169,6 +188,9 @@ def read(path, args, default, offset=0):
         prompt.encode("utf-8")  # Reject lone JSON surrogates before calling the tokenizer.
         if type(steps) != int or steps not in STEPS:
             raise ValueError(f"第 {index+1} 条步数只能是 6、8、12、16")
+        if getattr(args, "seconds", None) is not None and (
+                steps != 8 or "first_frame" in row or row.get("previous", False)):
+            raise ValueError("30 秒仅允许单条 8 步纯文生视频，不支持首帧或续接")
         image = args.first_frame if index == 0 else None
         if "first_frame" in row:
             name = row["first_frame"]

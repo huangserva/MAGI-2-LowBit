@@ -193,7 +193,11 @@ class Session:
             raise ValueError('Use the tested 16/512 prefetch schedule')
         self.active=True
         try:
-            model=StreamingTransformer(root,swap,device,advance,interrupt,cfg,files=self.files,resident=self.pipe)
+            transformer = StreamingTransformer
+            if getattr(self.pipe, "long_keep", None) is not None:
+                from .long25 import LongTransformer
+                transformer = LongTransformer
+            model=transformer(root,swap,device,advance,interrupt,cfg,files=self.files,resident=self.pipe)
             try:yield model
             finally:model.close()
         finally:self.active=False

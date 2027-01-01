@@ -28,11 +28,20 @@ def check_capacity(available, gpu, long, device, mixed=False):
     return check_vram(gpu, long, device)
 
 
-def check_vram(gpu, long, device):
+def check_long_device(device):
+    if torch.cuda.device_count() != 1:
+        raise ValueError("30 秒仅支持单张 48 GiB RTX 4090，请只暴露一张符合要求的显卡")
+    prop = torch.cuda.get_device_properties(device)
+    if (prop.name.removeprefix("NVIDIA ") not in ("GeForce RTX 4090", "RTX 4090")
+            or (prop.major, prop.minor) != (8, 9) or not 47 * G <= prop.total_memory < 49 * G):
+        raise ValueError("30 秒仅验证过单张 48 GiB RTX 4090，不支持其他型号、24 GiB 或 12 GiB")
+
+
+def check_vram(gpu, long, device, *, film=False):
     free, total = torch.cuda.mem_get_info(device)
     # Include decoder/adapter allocations and allow for the CUDA context.
     usable = min(free + torch.cuda.memory_reserved(device), total - 1.25 * G) / G
-    need = gpu / G + (13.8 if long else 4.5) + 1.5
+    need = gpu / G + (27.5 if film else 13.8 if long else 4.5) + 1.5
     if usable < need:
         raise MemoryError(f"Insufficient CUDA workspace: 显存预算需 {need:.2f} GiB，当前 {usable:.2f} GiB")
     return (usable - 1.5) * G / total
@@ -134,6 +143,7 @@ def q2_only(specs):
 
 
 def render(args, root, available, monitor, decoders, finish, *, profile=None):
+    film = getattr(args, "seconds", None) is not None
     check_margin = profile.margin if profile else margin
     try:
         default = (root / "nightmarket.txt").read_text().strip()
@@ -143,17 +153,28 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         if profile and (args.frames != 65 or args.fps != 12.5 or args.chain or args.inbox
                         or any(j.steps != 8 or j.previous for j in initial)):
             raise ValueError("77+ 低显存档只支持 65 帧、12.5 fps、8 步、一次预编码")
-        seconds = args.frames / args.fps
+        if not film and args.frames == 750:
+            raise ValueError("30 秒请使用 --fps 25 --seconds 30")
+        if film and (profile or args.seconds != 30 or args.frames != 750 or args.fps != 25
+                     or args.engine != "fast" or len(initial) != 1 or initial[0].steps != 8
+                     or initial[0].first is not None or initial[0].previous or args.chain or args.inbox
+                     or args.video_keep not in (50, 100) or args.expert_legacy):
+            raise ValueError("30 秒仅支持 77+ 常驻 8 步单条 25 fps 纯文生视频")
+        # Overscan by one latent interval. 189 latent rows decode to 753 actual frames.
+        sample_frames = args.frames + 4 if film else args.frames
+        seconds = sample_frames / args.fps
         t, a = sampler.lengths(seconds, args.fps)
-        samples = args.frames * int(44100 / args.fps)
-        if (t - 1) * 4 + 1 + int(args.fps == 25) != args.frames or a != math.ceil(samples / 1024):
+        samples = sample_frames * int(44100 / args.fps)
+        if (t - 1) * 4 + 1 + int(args.fps == 25) != sample_frames or a != math.ceil(samples / 1024):
             raise ValueError("视频帧数与音频长度不匹配")
         keep = getattr(args, "video_keep", None)
         if keep and profile:
             raise ValueError("--video-keep 暂不支持低显存档")
         rolling = args.frames in (150, 186, 189)
-        long = rolling or args.frames == 130
-        gpu_cap, host_cap = (30, 82) if long else (40, 87)
+        long = film or rolling or args.frames == 130
+        gpu_cap, host_cap = (12, 62) if film else (30, 82) if long else (40, 87)
+        if film and (t, a) != (189, 1299):
+            raise ValueError("30 秒采样时间轴不符")
         lengths, images = {}, {}
 
         def validate(jobs):
@@ -167,12 +188,16 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
                 tok = tokenizer(args.aux)
                 for prompt in prompts:
                     ids, start = text._tokens(tok, prompt)
+                    if film:
+                        raw = tok.encode(prompt, add_special_tokens=False, truncation=False)
+                        if ids[0, start:start + len(raw)].tolist() != raw:
+                            raise ValueError("长片提示词发生截断或编码不一致")
                     n = ids.shape[1] - start
                     counts[prompt] = n
             for j in jobs:
                 n = counts.get(j.prompt, lengths.get(j.prompt))
                 positions = 1590*t + a + n
-                if n > 4096 or positions > 80500:
+                if n > 4096 or positions > (305905 if film else 80500):
                     raise ValueError(f"超出提示词预算：文本 {n}，总位置 {positions}")
             lengths.update(counts)
             images.clear()
@@ -185,9 +210,22 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         validate(initial)
         files = weights.inspect_checkpoint(args.model)
         planner = profile.plan if profile else loader4090.plan
-        specs, gpu, host = planner(files, gpu_cap, host_cap, checks={}, rolling=rolling)
+        try:
+            specs, gpu, host = planner(files, gpu_cap, host_cap, checks={}, rolling=rolling)
+        except MemoryError as exc:
+            if film:
+                raise ValueError("30 秒仅支持 77+，不支持 2bit、Q1.5 或超出长片常驻预算的权重") from exc
+            raise
         variant = getattr(specs, "variant", None)
-        experts = None if profile else clips.resident_experts(args, variant)
+        if film:
+            if variant != "77+":
+                raise ValueError("30 秒仅支持 77+ 常驻版，不支持 2bit 或 Q1.5")
+            # Match the tested long run. The 65-frame fused path is independent.
+            experts = (True, False)
+            print("LONG30 77+ experts 4096/8 gate separate, 48 GiB RTX 4090 only, "
+                  f"video keep {keep}%, residual pool 3.75 GiB (4 GiB budget)", flush=True)
+        else:
+            experts = None if profile else clips.resident_experts(args, variant)
         if (keep or args.frames == 130) and variant != "77+":
             raise ValueError("130 帧和 --video-keep 只支持 77+")
         if variant:
@@ -206,7 +244,7 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
                   f"SSD {profile.disk_gib:.3f} GiB/step, RAM >= {profile.minimum:g} GiB", flush=True)
         else:
             print(f"ENGINE fast, GPU {gpu/G:.3f} GiB, pinned {host/G:.3f} GiB, "
-                  f"SSD {len(ssd_down.LAYERS) if rolling else 0} GiB/step, RAM >= {70 if variant else (93 if long else 97)} GiB", flush=True)
+                  f"SSD {len(ssd_down.LAYERS) if rolling else 0} GiB/step, RAM >= {90 if film else 70 if variant else (93 if long else 97)} GiB", flush=True)
     except (ValueError, OSError, SyntaxError, TypeError, RecursionError) as exc:
         raise SystemExit(f"输入预检失败：{exc}") from exc
     if args.plan:
@@ -216,8 +254,17 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
     if profile:
         profile.limit(device)
     else:
-        limit = check_capacity(available(), gpu, long, device, bool(variant))
-        loader4090.protect(host)
+        if film:
+            try:
+                check_long_device(device)
+            except ValueError as exc:
+                raise SystemExit(f"设备预检失败：{exc}") from exc
+            if available() < 90:
+                raise MemoryError("30 秒启动前至少需要 90 GiB 可用系统内存")
+            limit = check_vram(gpu, long, device, film=True)
+        else:
+            limit = check_capacity(available(), gpu, long, device, bool(variant))
+        loader4090.protect(host + 4*G if film else host)
         torch.cuda.set_per_process_memory_fraction(limit, device)
     stream.expert_mode = "int8"
     from backend import hm_q2  # check the accelerated kernels before loading the model
@@ -229,7 +276,10 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         hm_attention._state.update(sage=sage, log2=log2, strict_story=True)
         print("SageAttention sm_89 active", flush=True)
 
-    threading.Thread(target=monitor, daemon=True).start()
+    if film:
+        threading.Thread(target=monitor, args=(12,), daemon=True).start()
+    else:
+        threading.Thread(target=monitor, daemon=True).start()
     args.output.mkdir(parents=True, exist_ok=False)
     if args.inbox:
         args.inbox_identity = clips.open_inbox(args.inbox)
@@ -272,8 +322,12 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
     if profile:
         check_margin(device)
     else:
-        check_vram(gpu, long, device)
-        loader4090.protect(host)
+        if film:
+            check_vram(gpu, long, device, film=True)
+            loader4090.protect(host + 4*G)
+        else:
+            check_vram(gpu, long, device)
+            loader4090.protect(host)
     swap = weights.Swap(16, 512, True, True, host_cap, gpu_cap)
     if profile:
         profile.mark("load")
@@ -282,6 +336,9 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
     session = loader4090.load_resident(files, device, gpu_cap, host_cap, rolling=rolling, **extra)
     if experts is not None:
         session.pipe.fast77, session.pipe.fused_gate77 = experts
+    if film:
+        session.pipe.long_keep = keep
+        session.pipe.long_layers = 0
     print("LOAD_SEC", time.perf_counter() - boot, flush=True)
 
     def sample(job, first, warm=False):
@@ -290,13 +347,17 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         selection = nullcontext()
         if keep and first is not None:
             raise ValueError("--video-keep 不支持首帧条件")
-        if keep and not warm:
+        if keep and keep != 100 and not warm:
             from backend.sparse25 import selected
             selection = selected(keep)
         with scope, selection:
             pair = sampler.sample(args.model, swap, states[job.prompt], 848, 480, seconds, args.fps, steps,
                                   37 if warm else job.seed, device, files=files, session=session,
                                   first_frame=first, multistep=steps == 12)
+        if film:
+            if session.pipe.long_layers != 320:
+                raise RuntimeError("30 秒长片未完成全部 8 步、每步 40 层")
+            print("LONG30_OK 8 x 40 layers", flush=True)
         if first is not None and not torch.equal(pair[0][:, :1], first):
             raise RuntimeError("首帧潜变量发生变化")
         return pair
@@ -307,10 +368,12 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         if profile:
             profile.margin(device)
             profile.mark("warmup")
-        probe = max(initial, key=lambda j: lengths[j.prompt])
-        finish(*sample(probe, firsts.get(probe.first), True), device, *vaes, count=args.frames, **geometry)
+        if not film:
+            probe = max(initial, key=lambda j: lengths[j.prompt])
+            finish(*sample(probe, firsts.get(probe.first), True), device, *vaes, count=args.frames, **geometry)
         check_margin(device)
-        session.pipe.watch.collect("warmup")
+        if not film:
+            session.pipe.watch.collect("warmup")
         lock_libraries()
         previous = None
         i = 0

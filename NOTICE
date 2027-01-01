@@ -139,3 +139,12 @@ HmAI (Hearmeman24), mesmerlord and FlashInfer-derived backend components.
 Their notices and license terms above remain applicable. The modified
 MAGI-2 engine remains subject to the MAGI Model Community License v1.0
 (non-commercial). No additional model weights are distributed here.
+
+77+ long text-to-video mode
+----------------------------
+The 30-second runner adapts our local sliced implementation for the
+MAGI-2 backend. The long-film approach by sandpies in
+ComfyUI-MAGI2-Tied-Experts (acef7fe) was a conceptual reference.
+No source from that project is included. Existing credits and terms
+above apply, including the non-commercial MAGI Model Community License
+v1.0. The external Alissonerdx DMD2 adapter is not redistributed.

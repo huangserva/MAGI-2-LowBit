@@ -15,11 +15,34 @@
 
 上表是 65 帧的内存计划。前后两次 77+ 对照启动前分别可用约 92.26 和 93.57 GiB，未在 70 GiB 边界试拍。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
 
+## 一次拍 30 秒
+
+**试验入口。** 只接受 77+、单张 48 GiB RTX 4090、848×480、25 fps、单条纯文生视频、8 步和外置 DMD2 v3 g0042。需要通过 sm_89 SageAttention 2++ 自检。请用[使用说明](#使用)中的模型和补丁路径，重新生成 `runtime/`。限非商用。
+
+```bash
+printf '%s\n' '[{"prompt":"夜晚，风暴中的灯塔扫过海面，海浪拍打礁石。","seed":42}]' > lighthouse.json
+film=(--model "$MODEL" --engine fast --steps 8 --dmd2 "$LORA" --jobs lighthouse.json --fps 25 --seconds 30)
+CUDA_VISIBLE_DEVICES="" .venv/bin/python -I -B run.py "${film[@]}" --plan
+bash render.sh "${film[@]}" --output outputs/long30
+```
+
+示例是简短新提示词。任务数组只能有一项，输出目录须不存在。不要同时传 `--frames`。不支持其他时长、首帧、续接、追加、旧专家调度、低显存档、Q1.5 或 2bit。原来的短片命令不加 `--seconds`。`--plan` 只做 CPU 预检，正式运行才核对显卡和可用内存。
+
+**30 秒默认只看一半。** 仍然逐步算满 8 步。第 3–7 步的第 2–37 层（层号从 0 起）筛选约一半完整视频块，保留音频、文本、视频尾块和 sink。筛选会改变细节和声音，小字容易写坏。旧灯塔样片有些转场出现叠影，原因未确定。要关闭筛选，在上述命令加 `--video-keep 100`，换一个新输出目录。
+
+旧试验入口只拍过一条同规格灯塔长片，单张 48 GiB RTX 4090、128 GB 系统内存，默认半量从采样到写完文件 **40 分 09 秒**。整卡观测峰值 **41.119 GiB**，系统最低剩余 **20.131 GiB**。观测最长间隔 5.15 秒，可能漏掉瞬时峰值。按其中三个全量步平均 365.36 秒乘八，再加解码封装 43.48 秒，全量**推算约 49 分 26 秒**。均不含装载。新入口已做 CPU 核对，尚待实拍，全量未跑过整条。
+
+程序自动安排约 11.994 GiB 常驻显存权重、60 GiB 锁页内存和单独的 3.75 GiB 残差池（预算 4 GiB）。启动前至少需要 90 GiB 可用系统内存，运行中低于 12 GiB 中止。门槛未做边界实测。按 4096/8 调度，保持旧长片的独立门控计算。每层按 16,384 行切 19 片，DMD2 的 QKV 与输出投影按同一边界计算，5 片经两个交替缓冲区放在主机，14 片留在显卡。主流等待读入事件，写回等主流消费完成。全量注意力每次最多处理 32,768 个查询，每个查询仍看全片。
+
+一次采样用 189 个视频时间点和 1,299 个音频位置。提示词含结束标记最多 4,096 个位置，拒绝截断。分窗解码 753 帧，取前 750 帧，不补尾帧、不插帧、不接片。音频每次解码 128 行，左右各保留最多 16 行上下文，裁到每声道 1,323,000 个采样点。两轨均为 30 秒。切片思路参考 [sandpies 的 long_film](https://github.com/sandpies/ComfyUI-MAGI2-Tied-Experts/blob/acef7fe/engine/long_film.py)，独立实现，未移植第三方代码。
+
+**30 seconds at 25 fps.** The experimental `--fps 25 --seconds 30` mode accepts one 77+ text-only job at 848×480, eight steps, external DMD2 v3 g0042 and sm_89 SageAttention 2++ on one 48 GiB RTX 4090. It uses separate gate kernels and defaults to 50% video selection. Fine detail, lettering and sound may change. Use `--video-keep 100` for full attention. A single pass decodes 753 frames and keeps the first 750 with 30 seconds of stereo audio. Start with at least 90 GiB available RAM. The earlier experimental runner took 40 min 09 s from sampling to file with selection on a 128 GB host. Full attention is estimated at 49 min 26 s. The new entry has CPU checks only pending a GPU run.
+
 ## 只看一半
 
-**建议先用默认全量。** 77+ 常驻版默认用 4096/8 专家调度，并将门控计算和还原合为一次调用。加 `--no-fused-gate` 只关闭合并，保留上一版的 4096/8。加 `--expert-legacy` 同时关闭合并并退回 16384/1。低显存档和 Q1.5 不变。 原 16 步入口仍是 16 步，该入口的合并门控只做了 CPU 回归。
+**65 帧和 130 帧建议先用默认全量。** 77+ 短片常驻版默认用 4096/8 专家调度，并将门控计算和还原合为一次调用。加 `--no-fused-gate` 只关闭合并，保留上一版的 4096/8。加 `--expert-legacy` 同时关闭合并并退回 16384/1。低显存档和 Q1.5 不变。 原 16 步入口仍是 16 步，该入口的合并门控只做了 CPU 回归。
 
-可选的 `--video-keep 50` 默认关闭。只支持 **77+、fast 常驻、8 步、848×480、纯文生视频**。能缩短这次夜市样片的采样时间，但画面细节会变，小字容易写坏，声音也可能改变。要保留招牌、字幕或小物件时，建议用全量。
+短片的 `--video-keep 50` 默认关闭。只支持 **77+、fast 常驻、8 步、848×480、纯文生视频**。能缩短这次夜市样片的采样时间，但画面细节会变，小字容易写坏，声音也可能改变。要保留招牌、字幕或小物件时，建议用全量。
 
 ### 65 帧实测
 
@@ -92,11 +115,11 @@ bash render.sh "${opts[@]}"
 
 `test_mixed.py` 依赖推理环境中的 PyTorch 和 Triton，使用 CPU 解释器。它检查 36 层专家映射、外置补丁、路由和第 3 层的部分真实权重。`--plan` 只核对元数据、侧文件摘要及内存预算。正式装载时边读边核对每片的完整 SHA-256。程序会拒绝未知格式、混用的补偿表、档内编号错位和长度不符的码流。旧 Q1.5 的部分层没有 1bit 专家，按该包自己的分配表处理。输出文件名沿用 `q2-01-42-s8.mp4`，请以模型目录和日志里的 `Mixed experts` 行确认版本。
 
-**English.** Resident 77+ now uses 4096/8 expert scheduling with fused gates. Use `--no-fused-gate` to keep 4096/8 with separate kernels or `--expert-legacy` for the original 16384/1 schedule with separate kernels. Low-memory mode and Q1.5 are unchanged.
+**English.** Short resident 77+ clips use 4096/8 expert scheduling with fused gates. Use `--no-fused-gate` to keep 4096/8 with separate kernels or `--expert-legacy` for the original 16384/1 schedule with separate kernels. Low-memory mode and Q1.5 are unchanged.
 
 On one 48 GB RTX 4090 with 128 GB RAM, the 848×480 night market clip used 65 frames at 12.5 fps, seed 42 and eight steps. An earlier run put the original schedule at 12.39 s/step after adjusting for profiling overhead. In a new session, sampling time divided by eight was 11.44 s/step for the previous default and about 11.20 s/step with fusion. Both used full attention. Video and audio latents, raw RGB and PCM matched bit for bit. Speed was comparable to an earlier 2-bit result of 11.30 s/step on the same machine. The 2-bit engine did not receive these changes or a new benchmark. Earlier samples showed slightly lower overall quality with 77+. The original 16-step entry has CPU coverage only for this change.
 
-For eight-step text-to-video, choose `--fps 12.5 --frames 65` or `--fps 25 --frames 130`. Both produce 5.20 seconds. The latter repeats the last frame once. Optional `--video-keep 50` selects about half the video KV blocks on steps 3–7 in layers 2–37 (zero-based). Audio, text and sinks are retained. Selection is off by default. It changed the audio and fine details in this one 65-frame example. Small lettering broke and a condiment bottle disappeared. Both selection and 130 frames require working sm_89 SageAttention 2++ and text-only input. Use the direct Python commands above only under equivalent external resource controls. The 70 GiB available-RAM check is not a verified minimum configuration.
+For eight-step text-to-video, choose `--fps 12.5 --frames 65` or `--fps 25 --frames 130`. Both produce 5.20 seconds. The latter repeats the last frame once. Optional `--video-keep 50` selects about half the video KV blocks on steps 3–7 in layers 2–37 (zero-based). Audio, text and sinks are retained. Selection is off by default for these two short modes. It changed the audio and fine details in this one 65-frame example. Small lettering broke and a condiment bottle disappeared. Both selection and 130 frames require working sm_89 SageAttention 2++ and text-only input. Use the direct Python commands above only under equivalent external resource controls. The 70 GiB available-RAM check is not a verified minimum configuration.
 
 The 130-frame tests at 25 fps and eight steps used separate gate kernels. A single repeat with video selection took **188.72 s** from sampling to MP4. The previous run took 206.16 s, mostly because post-sampling work took 24.07 s then and 6.92 s on the repeat. Neither 130-frame mode has been filmed with fused gates. Use `--no-fused-gate` to reproduce those settings. Full attention took 205.88 s at 24.84 s/step. Selection averaged 22.72 s/step on the repeat. Both peaked at about 38.05 GiB of sampled board memory. Available RAM started at 92.86 and 93.88 GiB and fell to 43.19 and 46.87 GiB respectively.
 

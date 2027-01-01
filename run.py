@@ -61,6 +61,29 @@ def decoders(aux, root, device):
 
 def finish(video, audio, device, tv, ear, stats, *, count=65, tail=None, fps=12.5):
     width, height = 848, 480
+    if count == 750:
+        if fps != 25 or video.shape != (48, 189, 30, 53) or audio.shape != (1299, 64):
+            raise ValueError("30 秒音视频潜变量尺寸不符")
+        # Disable the ordinary 25 fps duplicated tail. Decode 753 real frames.
+        rows, cols = list(media._tiles(height, 256)), list(media._tiles(width, 256))
+        frames = media._render(tv, video, None, device, torch.bfloat16, rows, cols, None, None)
+        if frames.shape != (753, height, width, 3):
+            raise ValueError("30 秒解码应输出 753 帧")
+        pixels = torch.empty((750, height, width, 3), dtype=torch.uint8, device="cpu")
+        for part, dst in zip(frames[:750].split(16), pixels.split(16)):
+            if not torch.isfinite(part).all():
+                raise ValueError("nonfinite output")
+            dst.copy_(part.mul_(255).round_())
+        del part, frames
+        latent = audio.float().cpu() * stats["std"].reshape(1, 64) + stats["mean"].reshape(1, 64)
+        wave = ear(latent[None].to(device), interrupt=None).cpu()[0, :, :1323000].T.contiguous().float()
+        if wave.shape != (1323000, 2) or not torch.isfinite(wave).all():
+            raise ValueError("30 秒双声道采样数或数值异常")
+        if tail is not None:
+            from PIL import Image
+            Image.fromarray(pixels[-1].numpy()).save(tail, format="PNG")
+        print("TRUE_FRAMES 753 -> 750, samples/channel", len(wave), flush=True)
+        return movie(pixels.numpy(), wave.numpy(), fps=25)
     samples = count * int(44100 / fps)
     rows, cols = list(media._tiles(height, 256)), list(media._tiles(width, 256))
     frames = media._render(tv, video, fps, device, torch.bfloat16, rows, cols, None, None)
@@ -83,10 +106,10 @@ def available():
     return int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0]) / 2**20
 
 
-def monitor():
+def monitor(floor=5.2):
     while True:
-        if available() < 5.2:
-            print("系统可用内存低于 5.2 GiB，已中止，已写完的成片保留。", flush=True)
+        if available() < floor:
+            print(f"系统可用内存低于 {floor} GiB，已中止，已写完的成片保留。", flush=True)
             os._exit(76)
         time.sleep(.25)
 

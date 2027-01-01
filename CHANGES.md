@@ -2,6 +2,13 @@
 
 **Based on MAGI-2.** 本项目是在 [Sand AI MAGI-2](https://huggingface.co/sand-ai/MAGI-2) 基础上修改的非官方版本。未获官方背书。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved.
 
+## 77+ 单条 30 秒 / Single-pass 30-second T2V
+
+- `clips.py`、`extended.py` 和 `engine/loader4090.py` 仅为 `--fps 25 --seconds 30` 选择长片装载方案。77+ 单条，8 步，默认筛选 50% 视频块，传 `--video-keep 100` 关闭。沿用 4096/8 和独立门控。
+- `engine/long25.py` 分片计算并保留完整时间轴，残差、DMD2 投影按 16,384 行对齐。`run.py`、`mux.py` 输出 750 帧和 30 秒双声道音频。新增 `test_long25.py`。权重、补丁、短片及低显存计算路径保持不变。
+
+New experimental 77+ single-job path with sliced residuals, aligned projections and cropped audio and video. See [instructions and credits](1bit/README.md#一次拍-30-秒). Non-commercial use only.
+
 ## 77+ 常驻版门控合并 / Fused gates for resident 77+
 
 - `engine/mixed_kernels.py` 和 `engine/hm_q2.py` 把路由专家门控乘法、旋转还原、激活及 INT8 转换合为一次调用，保留原来的半精度舍入。沿用 HmAI、mesmerlord、FlashInfer 相关实现与署名。
