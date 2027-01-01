@@ -9,6 +9,8 @@
 - `engine/hm_attention.py` 与新增的 `engine/sparse25.py` 提供默认关闭的视频块筛选。思路来源见 [1bit/README.md](1bit/README.md#只看一半)。独立编写筛选逻辑，不包含参考项目的源代码。
 - 修改 `test_native.py`，新增 `test_sparse25.py`，更新两份 README 和校验清单。未更改或随附主模型及外置适配器。
 
+**English.** The resident 77+ path adds native 130-frame 25 fps output, opt-in video KV selection for eight-step text-to-video, and grouped expert scheduling with a legacy switch. Optional selection rejects clean first frames, including direct sampler calls. Only the explicit schedule switch is used. See [usage and references](1bit/README.md#只看一半) and [NOTICE](NOTICE). CPU tests cover these changes. Hardware timing and media quality remain unverified for this combined release.
+
 ## 接收者须知
 
 [协议全文](LICENSE)及 [NOTICE](NOTICE) 随附。对适用的模型、代码和文档，接受者须遵守完整协议、附件 1 可接受使用政策、第 VI 条使用限制和第 VII 条免责与责任限制。涉及第三方独立权利的部分按各自许可处理。

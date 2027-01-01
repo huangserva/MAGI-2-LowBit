@@ -5,7 +5,6 @@
 Gate output RHT is undone before SwiGLU. Gains apply in _second before routing.
 """
 from functools import lru_cache
-import os
 
 import torch
 import triton
@@ -125,24 +124,14 @@ def _gate8(X,SX,Order,W,Sc,T,a,Pair,Stride:tl.constexpr,BM:tl.constexpr,BN:tl.co
     r=tile*BM+tl.arange(0,BM)
     tl.store(Pair+r[:,None]*4096+cols[None,:],g.to(tl.float16))
 
-def schedule():
-    # Only change the number of independent
-    # 64-row tiles per launch and the order of output blocks, never their math.
-    enabled=os.getenv("MAGI25_EXPERT_FAST","1")
-    if enabled=="0":
-        return 16384,1
-    if enabled!="1":
-        raise ValueError("MAGI25_EXPERT_FAST=0|1")
-    rows=os.getenv("MAGI25_EXPERT_ROWS","4096")
-    group=os.getenv("MAGI25_GATE_GROUP","8")
-    if rows not in ("4096","8192","16384") or group not in ("1","4","8"):
-        raise ValueError("MAGI25_EXPERT_ROWS=4096|8192|16384, MAGI25_GATE_GROUP=1|4|8")
-    return int(rows),int(group)
+def schedule(fast=True):
+    # Only the order and number of independent output blocks change.
+    return (4096,8) if fast else (16384,1)
 
 
 class Fast(kn.Fused):
     def __init__(self,alpha,fast=True):
-        rows,self.gate_group=schedule() if fast else (16384,1)
+        rows,self.gate_group=schedule(fast)
         super().__init__(mode="int8",predecode=True,rows=rows,bm=64,bh=64,bn=128,
                          stages=(2,2),split=True,lanes=1,fused_route=False)
         self.alpha=alpha

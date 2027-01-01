@@ -71,7 +71,7 @@ def read_regular(path, limit):
 
 
 def configure(args):
-    if not getattr(args, "expert_legacy", False) and not args.chain and all(x is None for x in (
+    if not args.chain and all(x is None for x in (
             getattr(args, "video_keep", None), args.fps, args.steps, args.frames, args.dmd2, args.first_frame, args.inbox, args.idle_seconds)):
         if args.force_same_seed:
             raise ValueError("--force-same-seed 不能单独使用，请配合 --steps、--first-frame 或 --chain")
@@ -97,7 +97,7 @@ def configure(args):
         raise ValueError("25 fps 须选 130（77+）、150 或 186 帧，12.5 fps 须选 65 或 189 帧")
     if getattr(args, "video_keep", None) or args.frames == 130:
         if args.frames not in (65, 130) or args.chain or args.first_frame or args.inbox:
-            raise ValueError("130 帧和 --video-keep 仅支持 77+ 65/130 帧纯文生视频，不能续接或追加")
+            raise ValueError("--video-keep 和 130 帧限 77+ 纯文生视频。25 fps 请写 --fps 25 --frames 130，不能续接或追加")
     args.idle_seconds = args.idle_seconds or 30
     return True
 

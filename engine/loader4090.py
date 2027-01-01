@@ -113,7 +113,7 @@ def plan(files,gpu_gib,host_gib,*,checks=None,rolling=False):
         except (KeyError,TypeError,AttributeError,IndexError,ValueError) as exc:
             raise ValueError(f'Invalid header in {path}: {exc}') from exc
     if layouts:
-        if rolling:raise ValueError('Mixed experts do not support Q2 rolling')
+        if rolling:raise ValueError('混合权重不支持 2bit 轮换。77+ 原生 25 fps 请用 --fps 25 --frames 130 --steps 8 和 --dmd2，Q1.5 仅支持 12.5 fps 65 帧')
         try:specs.variant,specs.gains=mixed.bind(files,layouts,ShardCheck,checks)
         except (KeyError,TypeError,AttributeError,IndexError) as exc:
             raise ValueError(f'Invalid mixed model metadata: {exc}') from exc

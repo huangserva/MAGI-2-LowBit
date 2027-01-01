@@ -113,7 +113,7 @@ def test_install():
     class Seq:
         valid, V, A, text = 31, 21, 5, range(5)
 
-        def forward(self, model):
+        def forward(self, model, video, times):
             for i in range(40):
                 model._staging.current = i
                 hm._compute(dense, q, k, k, torch.zeros(64), self.valid)
@@ -126,7 +126,7 @@ def test_install():
     def sample(steps, fps, first_frame=None, session=True, multistep=False):
         model = NS(step=0, _staging=NS(current=None), direct=True, cfg=NS(num_layers=40))
         for _ in range(steps):
-            hm.forward_step(Seq().forward, None, model)
+            hm.forward_step(Seq().forward, None, model, None, torch.ones(17))
         return model.step
 
     def dense(q, k, v):
@@ -138,6 +138,31 @@ def test_install():
         return a[1]
 
     with patch.dict(hm._state, sage=True, log2=False, strict_story=True), patch.object(sp, "attend", sparse):
+        from backend import sampler, stream
+        from contextlib import nullcontext
+
+        with patch.object(stream, "expert_mode", "int8"):
+            try:
+                with sp.selected(50):
+                    sampler.sample(
+                        None,
+                        NS(fast_grouped_mm=False),
+                        torch.zeros(2, 5120),
+                        32,
+                        32,
+                        5.2,
+                        12.5,
+                        8,
+                        42,
+                        torch.device("cpu"),
+                        first_frame=torch.zeros(48, 1, 2, 2),
+                        session=NS(open=lambda *a, **kw: nullcontext(NS(cache=None))),
+                    )
+            except ValueError as exc:
+                assert "positive video times" in str(exc)
+            else:
+                raise AssertionError("direct I2V request not rejected")
+            assert sp._current.get() is None
         sample(8, 12.5)
         assert calls == ["dense"] * 320
         with patch.object(sp, "attend", side_effect=RuntimeError("fixture")):
@@ -173,6 +198,7 @@ def test_cli():
         assert clips.configure(args)
         return clips.read(None, args, "example")
 
+    assert not clips.configure(parser.parse_args(["--expert-legacy"]))
     assert check("--steps 8 --dmd2 example --expert-legacy")[0].steps == 8
     for fps, n in ((12.5, 65), (25, 130)):
         for keep in ("", " --video-keep 50"):

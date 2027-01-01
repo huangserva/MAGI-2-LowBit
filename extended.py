@@ -289,6 +289,8 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         steps = 1 if warm else job.steps
         scope = fewsteps.bind(session.pipe, adapters) if job.steps in clips.DMD2_STEPS else nullcontext()
         selection = nullcontext()
+        if keep and first is not None:
+            raise ValueError("--video-keep 不支持首帧条件")
         if keep and not warm:
             from backend.sparse25 import selected
             selection = selected(keep)

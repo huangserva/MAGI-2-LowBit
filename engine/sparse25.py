@@ -1,3 +1,5 @@
+# Based on MAGI-2. MAGI Model Community License v1.0, non-commercial.
+# Original selection logic. See NOTICE and 1bit/README.md for attribution.
 """Optional video-only attention selection for one 8-forward MAGI-2 T2V job.
 Original implementation. No external sparse package, alternate sampler or state reuse.
 The baseline's Sage backend must support noncausal GQA with different Q/KV lengths.
@@ -147,6 +149,9 @@ def selected(keep):
 
 
 def forward(state, fn, model, *args):
+    # sampler.sample creates times on CPU. A clean first frame sets times[0] to zero.
+    if len(args) < 2 or not (args[1] > 0).all().item():
+        raise ValueError("video selection requires unconditioned positive video times")
     seq = fn.__self__
     step = model.step + 1
     if (
