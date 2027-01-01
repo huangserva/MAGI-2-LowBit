@@ -13,7 +13,28 @@
 | 77+ | 37.990 GiB | 34 GiB | ≥70 GiB |
 | [魔搭 Q1.5 实验版](https://modelscope.cn/models/servasyy/MAGI-2-Q1.5/files) | 37.990 GiB | 48 GiB | ≥70 GiB |
 
-上表是 65 帧的内存计划。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，暂不支持长片轮换、25 fps、`legacy` 或 `bf16`。
+上表是 65 帧的内存计划。推理还需要显存放激活、解码器和工作区。77+ 在 48 GB 显存的 4090 上测过整片，24 GB 显存未测。旧 Q1.5 在本版引擎上只做过 CPU 核对，未跑真机整片。混合版使用 `fast` 档，848×480、65 帧、12.5 fps，77+ 的 25 fps 例外见下文。混合版暂不支持长片轮换、`legacy` 或 `bf16`。
+
+## 只看一半
+
+仅限 **77+、fast 常驻、8 步、848×480、纯文生视频**。按下节准备好 `MODEL`、`LORA`、`opts`，重新生成新版 runtime。选一个规格，先预检再拍。全量和筛选使用不同输出目录。
+
+```bash
+size=(--fps 12.5 --frames 65)
+# 改拍原生 25 fps 时换成下行
+# size=(--fps 25 --frames 130)
+CUDA_VISIBLE_DEVICES="" .venv/bin/python -I -B run.py "${opts[@]}" "${size[@]}" --video-keep 50 --plan
+bash render.sh "${opts[@]}" "${size[@]}" --output outputs/full
+bash render.sh "${opts[@]}" "${size[@]}" --video-keep 50 --output outputs/half
+```
+
+两档都是 5.20 秒，音频每声道 229320 个样本。130 帧沿用上游做法，原生 25 fps 时间轴解出 129 帧，再重复一次末帧。需要约 29.978 GiB 显存放权重、42 GiB 锁页内存，启动前至少 70 GiB 系统可用内存。130 帧或启用筛选都要求通过 sm_89 SageAttention 2++ 自检，见[安装说明](../README.md)。这两个选项不接首帧、不续接、不追加任务，不支持低显存档或 Q1.5。
+
+默认计算全量注意力。`--video-keep 50` 只在第 3 到第 7 步、层号 2 到 37（从 0 开始）筛选。每组最多 8192 个视频查询，各 KV 头按相关性选约一半完整的 64 行视频块，保留邻近块、全片锚点和末尾零头。音频和文字作为查询与键值都保留全量，保留每个头的 sink。全部 8 步仍实算。检查日志中 `VIDEO_KEEP_OK 50 [0, 0, 36, 36, 36, 36, 36, 0]`。筛选、重排也花时间，短片未必更快。远处细节、跨镜头一致性、声音和口型都要看同题同种子的实片。
+
+77+ 的上述常驻入口默认每批 4096 行、每组 8 个块。需要回退时加 `--expert-legacy`，恢复 16384/1。专家调度只重新排独立块，先前设备小测逐位相同。公开版合并后的两档目前通过 CPU 检查，整片速度、音画逐位核对及筛选版画质仍待上卡。旧试验中 130 帧全量和更长片的筛选已分别出过片。
+
+调度参考 [Triton 分块教程](https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html)。视频分块与条件保护借鉴 [Sol-Attn](https://owen718.github.io/pubs/43-2026-arxiv-solattn/)、[kijai 的 H3 实验](https://github.com/kijai/ComfyUI-SolAttn_triton)、[RLD](https://github.com/sdpwh7-ux/rld-magi2-turbo)、[Spark 选项](https://github.com/alisson-anjos/MAGI-2-ComfyUI/blob/main/ATTENTION.md)和 [FLARE 说明](https://huggingface.co/acronjob/MAGI-2-NVFP4-TP4-FLARE)的思路。筛选与调度改动自行编写，未移植这些项目代码或增加其依赖，未采用跨步预测。沿用 [MAGI 非商用协议](../LICENSE)和[现有第三方许可](../THIRD_PARTY_LICENSES.md)。
 
 ## 使用
 

@@ -16,15 +16,18 @@ from PIL import Image
 MAX_CLIPS = 10
 DMD2_STEPS = (6, 8)
 STEPS = (*DMD2_STEPS, 12, 16)
-FRAMES = (65, 150, 186, 189)
+FRAMES = (65, 130, 150, 186, 189)
 IMAGE_SIZES = ((848, 480), (1664, 936))
 
 
 def add_options(parser):
     group = parser.add_argument_group("Q2 fast · 多段与长片")
     group.add_argument("--steps", type=int, choices=STEPS, help="未指定为 16，每条可单独指定")
+    group.add_argument("--expert-legacy", action="store_true", help="77+ 回退原有专家调度 16384/1")
+    group.add_argument("--video-keep", type=int, choices=(50,),
+                       help="实验功能，77+ 纯文生视频 8 步，中间层保留约一半视频 KV，默认全量")
     group.add_argument("--fps", type=float, choices=(12.5, 25), help="原生采样帧率，默认 12.5")
-    group.add_argument("--frames", type=int, choices=FRAMES, help="12.5 fps 选 65 或 189 帧，25 fps 选 150 或 186 帧，整批固定")
+    group.add_argument("--frames", type=int, choices=FRAMES, help="12.5 fps 选 65 或 189 帧，25 fps 选 130（77+）、150 或 186 帧，整批固定")
     group.add_argument("--dmd2", type=Path, help="6、8 步专用的外置 Alissonerdx g0042")
     group.add_argument("--first-frame", type=Path, help="第一条的 PNG 首帧")
     group.add_argument("--chain", action="store_true", help="从第二条起使用上一条的无损末帧")
@@ -68,8 +71,8 @@ def read_regular(path, limit):
 
 
 def configure(args):
-    if not args.chain and all(x is None for x in (
-            args.fps, args.steps, args.frames, args.dmd2, args.first_frame, args.inbox, args.idle_seconds)):
+    if not getattr(args, "expert_legacy", False) and not args.chain and all(x is None for x in (
+            getattr(args, "video_keep", None), args.fps, args.steps, args.frames, args.dmd2, args.first_frame, args.inbox, args.idle_seconds)):
         if args.force_same_seed:
             raise ValueError("--force-same-seed 不能单独使用，请配合 --steps、--first-frame 或 --chain")
         return False
@@ -90,8 +93,11 @@ def configure(args):
     args.steps = 16 if args.steps is None else args.steps
     args.fps = args.fps or 12.5
     args.frames = args.frames or (150 if args.fps == 25 else 65)
-    if (args.fps == 25) != (args.frames in (150, 186)):
-        raise ValueError("25 fps 须选 150 或 186 帧，12.5 fps 须选 65 或 189 帧")
+    if (args.fps == 25) != (args.frames in (130, 150, 186)):
+        raise ValueError("25 fps 须选 130（77+）、150 或 186 帧，12.5 fps 须选 65 或 189 帧")
+    if getattr(args, "video_keep", None) or args.frames == 130:
+        if args.frames not in (65, 130) or args.chain or args.first_frame or args.inbox:
+            raise ValueError("130 帧和 --video-keep 仅支持 77+ 65/130 帧纯文生视频，不能续接或追加")
     args.idle_seconds = args.idle_seconds or 30
     return True
 
@@ -165,6 +171,9 @@ def read(path, args, default, offset=0):
             raise ValueError("12 步仅支持纯文生视频，首帧和续接请选择 6、8 或 16 步")
         if steps in DMD2_STEPS and not args.dmd2:
             raise ValueError(f"第 {index+1} 条的 {steps} 步需要 --dmd2 指向 Alissonerdx 新版 g0042 LoRA")
+        if (getattr(args, "video_keep", None) or args.frames == 130) and (
+                steps != 8 or image is not None or previous):
+            raise ValueError("130 帧和 --video-keep 仅支持 77+ 8 步纯文生视频")
         jobs.append(Job(prompt, seed, steps, image, previous, "seed" in row))
     if not offset and args.dmd2 and not any(j.steps in DMD2_STEPS for j in jobs):
         raise ValueError("--dmd2 仅用于含 6 或 8 步的启动清单")

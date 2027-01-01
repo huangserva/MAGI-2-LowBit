@@ -72,7 +72,7 @@ def experts(mode, moe, options, interrupt, reader, src, out, routing, bias):
                 or (moe.num_heads, moe.num_experts, moe.top_k, moe.d_head) != (16, 256, 8, 512)):
             raise ValueError("Mixed experts require MAGI fast INT8 and validated down gains")
         from .mixed_kernels import Fast
-        eng = Fast(reader.down.output_gain)
+        eng = Fast(reader.down.output_gain, fast=getattr(reader.pipe, "fast77", False))
         return kn.finish(eng,moe,options,interrupt,reader,kn.begin(eng,moe,src,routing,bias),out)
     if reader.gate.fmt != Q or reader.down.fmt != Q or src.shape[1:] != (16, 512):
         raise ValueError("The accelerated engine requires MAGI-2 QTIP 2-bit experts")

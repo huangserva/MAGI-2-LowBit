@@ -4,6 +4,7 @@ import logging
 import math
 
 import torch
+from . import sparse25
 
 log = logging.getLogger(__name__)
 _state = {}
@@ -60,6 +61,11 @@ def forward_step(forward, reset, *args):
     # The resident layer counter advances only after the last layer succeeds.
     _state["inside_step"] = True
     try:
+        request = sparse25._current.get()
+        if request is not None:
+            if not _state.get("strict_story") or _state.get("sage") is None:
+                raise ValueError("video selection requires strict SageAttention")
+            return sparse25.forward(request, forward, *args)
         return forward(*args)
     except RetryStep:
         pass
@@ -71,6 +77,11 @@ def forward_step(forward, reset, *args):
 
 
 def _compute(sage, q, k, v, sinks, valid):
+    request = sparse25._current.get()
+    if request is not None:
+        out = sparse25.compute(request, sage, q, k, v, sinks, valid, _state["log2"])
+        if out is not None:
+            return out
     values, lse = sage(q[:valid], k[:valid], v[:valid])
     mass = torch.sigmoid(_log_sum(q[:valid], k[:valid], lse, _state["log2"]) - sinks.float())
     torch.mul(values[0], mass[..., None], out=q[:valid])

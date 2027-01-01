@@ -5,6 +5,7 @@
 Gate output RHT is undone before SwiGLU. Gains apply in _second before routing.
 """
 from functools import lru_cache
+import os
 
 import torch
 import triton
@@ -96,10 +97,22 @@ def _restore(P,S,H,A,Sc,N,R:tl.constexpr,I8:tl.constexpr):
     tl.store(A+row[:,None]*2048+col[None,:],v,mask=row[:,None]<N)
 
 @triton.jit
-def _gate8(X,SX,Order,W,Sc,T,a,Pair,Stride:tl.constexpr,BM:tl.constexpr,BN:tl.constexpr,BK:tl.constexpr):
-    pid=tl.program_id(0)
-    tile=pid//(4096//BN)
-    cols=pid%(4096//BN)*BN+tl.arange(0,BN)
+def _gate_block(pid, total, C:tl.constexpr, GROUP:tl.constexpr):
+    # Transpose complete GROUP x C rectangles of independent output blocks.
+    # The short final rectangle keeps the original linear mapping.
+    linear=pid
+    if GROUP>1:
+        width:tl.constexpr=GROUP*C
+        offset=pid%width
+        base=pid-offset
+        reordered=base+(offset%GROUP)*C+offset//GROUP
+        linear=tl.where(base+width<=total,reordered,pid)
+    return linear//C,linear%C
+
+@triton.jit
+def _gate8(X,SX,Order,W,Sc,T,a,Pair,Stride:tl.constexpr,BM:tl.constexpr,BN:tl.constexpr,BK:tl.constexpr,GROUP:tl.constexpr=1):
+    tile,col=_gate_block(tl.program_id(0),tl.num_programs(0),4096//BN,GROUP)
+    cols=col*BN+tl.arange(0,BN)
     tab=T+(a+tile)*3
     rows=tl.load(tab)+tl.arange(0,BM)
     valid=rows<tl.load(tab+1)
@@ -112,9 +125,25 @@ def _gate8(X,SX,Order,W,Sc,T,a,Pair,Stride:tl.constexpr,BM:tl.constexpr,BN:tl.co
     r=tile*BM+tl.arange(0,BM)
     tl.store(Pair+r[:,None]*4096+cols[None,:],g.to(tl.float16))
 
+def schedule():
+    # Only change the number of independent
+    # 64-row tiles per launch and the order of output blocks, never their math.
+    enabled=os.getenv("MAGI25_EXPERT_FAST","1")
+    if enabled=="0":
+        return 16384,1
+    if enabled!="1":
+        raise ValueError("MAGI25_EXPERT_FAST=0|1")
+    rows=os.getenv("MAGI25_EXPERT_ROWS","4096")
+    group=os.getenv("MAGI25_GATE_GROUP","8")
+    if rows not in ("4096","8192","16384") or group not in ("1","4","8"):
+        raise ValueError("MAGI25_EXPERT_ROWS=4096|8192|16384, MAGI25_GATE_GROUP=1|4|8")
+    return int(rows),int(group)
+
+
 class Fast(kn.Fused):
-    def __init__(self,alpha):
-        super().__init__(mode="int8",predecode=True,rows=16384,bm=64,bh=64,bn=128,
+    def __init__(self,alpha,fast=True):
+        rows,self.gate_group=schedule() if fast else (16384,1)
+        super().__init__(mode="int8",predecode=True,rows=rows,bm=64,bh=64,bn=128,
                          stages=(2,2),split=True,lanes=1,fused_route=False)
         self.alpha=alpha
 
@@ -130,7 +159,7 @@ class Fast(kn.Fused):
         step=self.rows//self.bm
         for a in range(t0,t1,step):
             n=min(step,t1-a)
-            _gate8[(n*32,)](X[:,h*512:],SX[:,h:],order,gate,gsc,table,a,self.raw,X.shape[1],self.bm,128,64,num_warps=4,num_stages=2)
+            _gate8[(n*32,)](X[:,h*512:],SX[:,h:],order,gate,gsc,table,a,self.raw,X.shape[1],self.bm,128,64,self.gate_group,num_warps=4,num_stages=2)
             _restore[(n*self.bm//16*8,)](self.raw,sign(X.device,54321),self.h,hid,sh,n*self.bm,16,True,num_warps=4)
             kn._second[(n*(512//self.bn),)](hid,sh,down,dsc,order,weight,table,a,slots,
                 2048,512,8,512,self.bm,self.bn,self.bk2,self.sb2,self.mode2,False,False,self.tiers,*self.alpha,

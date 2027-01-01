@@ -12,6 +12,7 @@ from backend import sampler, media, turbo_vaed, stream
 
 class Native(unittest.TestCase):
     def test_lengths(self):
+        self.assertEqual(sampler.lengths(5.2,25),(33,224))
         self.assertEqual(sampler.lengths(6,25),(38,259))
         self.assertEqual(sampler.lengths(7.44,25),(47,321))
         self.assertEqual(sampler.lengths(6,12.5)[0],20)
@@ -87,7 +88,7 @@ class Native(unittest.TestCase):
         def ear(z, interrupt=None):
             return torch.zeros(1, 2, z.shape[1]*1024)
 
-        for n, t, a, samples in [(150,38,259,264600), (186,47,321,328104)]:
+        for n, t, a, samples in [(130,33,224,229320),(150,38,259,264600), (186,47,321,328104)]:
             def pack(rgb, wave, *, fps):
                 self.assertEqual(fps, 25)
                 self.assertEqual(rgb.shape, (n,480,848,3))
@@ -104,7 +105,7 @@ class Native(unittest.TestCase):
                 self.assertEqual(pixels, r.clips.image_rgb(tail).tobytes())
 
     def test_mux(self):
-        for n,w,h,fps in [(65,848,480,12.5),(150,848,480,25),(186,848,480,25)]:
+        for n,w,h,fps in [(65,848,480,12.5),(130,848,480,25),(150,848,480,25),(186,848,480,25)]:
             with patch.object(mux,'av',MagicMock()) as av:
                 import numpy as np
                 frames=np.broadcast_to(np.zeros((1,1,3),dtype='u1'),(n,h,w,3))

@@ -2,6 +2,13 @@
 
 **Based on MAGI-2.** 本项目是在 [Sand AI MAGI-2](https://huggingface.co/sand-ai/MAGI-2) 基础上修改的非官方版本。未获官方背书。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved.
 
+## 77+ 运行时修改 / 77+ runtime changes
+
+- `clips.py`、`extended.py`、`mux.py`、`engine/loader4090.py` 新增 77+ 原生 25 fps、130 帧常驻入口和参数检查。
+- `engine/hm_q2.py`、`engine/mixed_kernels.py` 调整 77+ 专家批次及独立块次序，提供原调度回退。原有 HmAI、mesmerlord 和 FlashInfer 归属保留。
+- `engine/hm_attention.py` 与新增的 `engine/sparse25.py` 提供默认关闭的视频块筛选。思路来源见 [1bit/README.md](1bit/README.md#只看一半)。独立编写筛选逻辑，不包含参考项目的源代码。
+- 修改 `test_native.py`，新增 `test_sparse25.py`，更新两份 README 和校验清单。未更改或随附主模型及外置适配器。
+
 ## 接收者须知
 
 [协议全文](LICENSE)及 [NOTICE](NOTICE) 随附。对适用的模型、代码和文档，接受者须遵守完整协议、附件 1 可接受使用政策、第 VI 条使用限制和第 VII 条免责与责任限制。涉及第三方独立权利的部分按各自许可处理。

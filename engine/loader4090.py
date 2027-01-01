@@ -113,7 +113,7 @@ def plan(files,gpu_gib,host_gib,*,checks=None,rolling=False):
         except (KeyError,TypeError,AttributeError,IndexError,ValueError) as exc:
             raise ValueError(f'Invalid header in {path}: {exc}') from exc
     if layouts:
-        if rolling:raise ValueError('Mixed experts require 65 frames at 12.5 fps')
+        if rolling:raise ValueError('Mixed experts do not support Q2 rolling')
         try:specs.variant,specs.gains=mixed.bind(files,layouts,ShardCheck,checks)
         except (KeyError,TypeError,AttributeError,IndexError) as exc:
             raise ValueError(f'Invalid mixed model metadata: {exc}') from exc

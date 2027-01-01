@@ -148,7 +148,11 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         samples = args.frames * int(44100 / args.fps)
         if (t - 1) * 4 + 1 + int(args.fps == 25) != args.frames or a != math.ceil(samples / 1024):
             raise ValueError("视频帧数与音频长度不匹配")
-        long = args.frames in (150, 186, 189)
+        keep = getattr(args, "video_keep", None)
+        if keep and profile:
+            raise ValueError("--video-keep 暂不支持低显存档")
+        rolling = args.frames in (150, 186, 189)
+        long = rolling or args.frames == 130
         gpu_cap, host_cap = (30, 82) if long else (40, 87)
         lengths, images = {}, {}
 
@@ -181,14 +185,18 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         validate(initial)
         files = weights.inspect_checkpoint(args.model)
         planner = profile.plan if profile else loader4090.plan
-        specs, gpu, host = planner(files, gpu_cap, host_cap, checks={}, rolling=long)
+        specs, gpu, host = planner(files, gpu_cap, host_cap, checks={}, rolling=rolling)
         variant = getattr(specs, "variant", None)
+        if getattr(args, "expert_legacy", False) and variant != "77+":
+            raise ValueError("--expert-legacy 只支持 77+")
+        if (keep or args.frames == 130) and variant != "77+":
+            raise ValueError("130 帧和 --video-keep 只支持 77+")
         if variant:
             print("Mixed experts", variant, "36 layers, down gains checked", flush=True)
         else:
             q2_only(specs)
         del specs
-        if long:
+        if rolling:
             try:
                 for layer in ssd_down.LAYERS:
                     ssd_down.check_direct(files[layer + 1].resolve(strict=True))
@@ -199,7 +207,7 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
                   f"SSD {profile.disk_gib:.3f} GiB/step, RAM >= {profile.minimum:g} GiB", flush=True)
         else:
             print(f"ENGINE fast, GPU {gpu/G:.3f} GiB, pinned {host/G:.3f} GiB, "
-                  f"SSD {len(ssd_down.LAYERS) if long else 0} GiB/step, RAM >= {70 if variant else (93 if long else 97)} GiB", flush=True)
+                  f"SSD {len(ssd_down.LAYERS) if rolling else 0} GiB/step, RAM >= {70 if variant else (93 if long else 97)} GiB", flush=True)
     except (ValueError, OSError, SyntaxError, TypeError, RecursionError) as exc:
         raise SystemExit(f"输入预检失败：{exc}") from exc
     if args.plan:
@@ -214,10 +222,10 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         torch.cuda.set_per_process_memory_fraction(limit, device)
     stream.expert_mode = "int8"
     from backend import hm_q2  # check the accelerated kernels before loading the model
-    if long:
+    if long or keep:
         sage = hm_attention._sage(device)
         if sage is None:
-            raise ValueError("长片和 25 fps 需要可用的 sm_89 SageAttention 2++，见 README")
+            raise ValueError("长片、25 fps 和 --video-keep 需要可用的 sm_89 SageAttention 2++，见 README")
         log2 = hm_attention._check(sage, device)
         hm_attention._state.update(sage=sage, log2=log2, strict_story=True)
         print("SageAttention sm_89 active", flush=True)
@@ -272,13 +280,19 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
         profile.mark("load")
     boot = time.perf_counter()
     extra = {"profile": profile} if profile else {}
-    session = loader4090.load_resident(files, device, gpu_cap, host_cap, rolling=long, **extra)
+    session = loader4090.load_resident(files, device, gpu_cap, host_cap, rolling=rolling, **extra)
+    if variant == "77+" and not profile:
+        session.pipe.fast77 = not getattr(args, "expert_legacy", False)
     print("LOAD_SEC", time.perf_counter() - boot, flush=True)
 
     def sample(job, first, warm=False):
         steps = 1 if warm else job.steps
         scope = fewsteps.bind(session.pipe, adapters) if job.steps in clips.DMD2_STEPS else nullcontext()
-        with scope:
+        selection = nullcontext()
+        if keep and not warm:
+            from backend.sparse25 import selected
+            selection = selected(keep)
+        with scope, selection:
             pair = sampler.sample(args.model, swap, states[job.prompt], 848, 480, seconds, args.fps, steps,
                                   37 if warm else job.seed, device, files=files, session=session,
                                   first_frame=first, multistep=steps == 12)
@@ -347,7 +361,7 @@ def render(args, root, available, monitor, decoders, finish, *, profile=None):
                 with (args.output / "seed-audit.jsonl").open("a", encoding="utf-8") as log:
                     log.write(json.dumps(audit, allow_nan=False) + "\n")
                 session.pipe.watch.report(f"muxed-{i}", start, process_usage(), name.with_suffix(".json"),
-                                          rolling="low77" if profile and profile.disk else long)
+                                          rolling="low77" if profile and profile.disk else rolling)
                 print(name, "CLIP_SEC", time.perf_counter()-wall, "peak_GiB",
                       torch.cuda.max_memory_allocated()/G, "reserved_GiB", torch.cuda.max_memory_reserved()/G,
                       flush=True)

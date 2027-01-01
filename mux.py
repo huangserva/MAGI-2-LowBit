@@ -3,7 +3,7 @@ from fractions import Fraction
 def movie(frames,wave,*,fps=12.5):
  n=len(frames)
  rate=Fraction(fps)
- if (fps,n) not in ((12.5,65),(12.5,189),(25,150),(25,186)):
+ if (fps,n) not in ((12.5,65),(12.5,189),(25,130),(25,150),(25,186)):
   raise ValueError("帧率与帧数不匹配")
  if frames.shape!=(n,480,848,3) or wave.shape!=(int(n*44100/rate),2):
   raise ValueError("视频帧数、画幅或双声道采样数不符")
